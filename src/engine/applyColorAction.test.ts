@@ -191,7 +191,7 @@ const cases: ApplyCase[] = [
 ];
 
 const FG_RED_PLAIN = '<span class="ct-fg-red" style="color:#d32f2f">';
-const FG_RED_BLUE = '<span class="ct-fg-blue" style="color:#1971c2">';
+const FG_BLUE_PLAIN = '<span class="ct-fg-blue" style="color:#1971c2">';
 const BG_YELLOW_PLAIN = '<span class="ct-bg-yellow" style="background-color:#fff3bf">';
 const BOTH_RED_YELLOW = '<span class="ct-fg-red ct-bg-yellow" style="color:#d32f2f;background-color:#fff3bf">';
 const BOTH_BLUE_YELLOW = '<span class="ct-fg-blue ct-bg-yellow" style="color:#1971c2;background-color:#fff3bf">';
@@ -265,8 +265,8 @@ const mergeCases: MergeCase[] = [
     doc: `${FG_RED_PLAIN}文字</span>`,
     selection: innerSelection(`${FG_RED_PLAIN}文字</span>`, "文字"),
     action: { kind: "set", target: "text", color: "blue" },
-    expectedDoc: `${FG_RED_BLUE}文字</span>`,
-    expectedText: `${FG_RED_BLUE}文字</span>`,
+    expectedDoc: `${FG_BLUE_PLAIN}文字</span>`,
+    expectedText: `${FG_BLUE_PLAIN}文字</span>`,
     replaceFrom: 0,
     replaceTo: `${FG_RED_PLAIN}文字</span>`.length,
   },
@@ -292,22 +292,9 @@ const mergeCases: MergeCase[] = [
   },
 ];
 
-const mergeRejectedCases: ApplyCase[] = [
-  {
-    name: "选区只覆盖已有 span 的一部分时不操作（留给局部编辑）",
-    doc: `${FG_RED_PLAIN}文字内容</span>`,
-    selection: { from: 46, to: 47 },
-    action: { kind: "set", target: "background", color: "yellow" },
-    expected: null,
-  },
-  {
-    name: "选区跨越多个已有 span 时不操作（留给局部编辑）",
-    doc: `${FG_RED_PLAIN}文字</span>${BG_YELLOW_PLAIN}内容</span>`,
-    selection: { from: 0, to: `${FG_RED_PLAIN}文字</span>${BG_YELLOW_PLAIN}内容</span>`.length },
-    action: { kind: "set", target: "text", color: "blue" },
-    expected: null,
-  },
-];
+// 局部编辑与跨标签编辑由下面的「选区局部编辑与文档结构」用例覆盖。
+
+const BOTH_GREEN_YELLOW = '<span class="ct-fg-green ct-bg-yellow" style="color:#2b8a3e;background-color:#fff3bf">';
 
 const clearCases: MergeCase[] = [
   {
@@ -384,13 +371,6 @@ const clearRejectedCases: ApplyCase[] = [
     action: { kind: "clear", target: "text" },
     expected: null,
   },
-  {
-    name: "清除时选区只覆盖已有 span 的一部分不执行任何操作",
-    doc: `${BOTH_RED_YELLOW}文字内容</span>`,
-    selection: { from: 84, to: 85 },
-    action: { kind: "clear", target: "text" },
-    expected: null,
-  },
 ];
 
 describe("applyColorAction 预设色", () => {
@@ -423,9 +403,6 @@ describe("applyColorAction 合并与替换", () => {
     },
   );
 
-  it.each(mergeRejectedCases)("$name", ({ doc, selection, action, expected }) => {
-    expect(applyColorAction(doc, selection, action)).toEqual(expected);
-  });
 });
 
 describe("applyColorAction 清除", () => {
@@ -442,6 +419,248 @@ describe("applyColorAction 清除", () => {
   );
 
   it.each(clearRejectedCases)("$name", ({ doc, selection, action, expected }) => {
+    expect(applyColorAction(doc, selection, action)).toEqual(expected);
+  });
+});
+
+interface StructureCase {
+  name: string;
+  doc: string;
+  selection: EditorSelection;
+  action: ColorAction;
+  expectedDoc: string;
+  expectedText: string;
+  replaceFrom: number;
+  replaceTo: number;
+}
+
+const structureCases: StructureCase[] = [
+  {
+    name: "选区位于已有文字色标签内部：只改选中部分，拆分为前/选中/后三段",
+    doc: `${FG_RED_PLAIN}前半后半</span>`,
+    selection: innerSelection(`${FG_RED_PLAIN}前半后半</span>`, "半后"),
+    action: { kind: "set", target: "text", color: "blue" },
+    expectedDoc: `${FG_RED_PLAIN}前</span>${FG_BLUE_PLAIN}半后</span>${FG_RED_PLAIN}半</span>`,
+    expectedText: `${FG_RED_PLAIN}前</span>${FG_BLUE_PLAIN}半后</span>${FG_RED_PLAIN}半</span>`,
+    replaceFrom: 0,
+    replaceTo: `${FG_RED_PLAIN}前半后半</span>`.length,
+  },
+  {
+    name: "选区位于已有文字色+背景色标签内部：局部清除文字色，保留背景色与前后片段",
+    doc: `${BOTH_RED_YELLOW}前半后半</span>`,
+    selection: innerSelection(`${BOTH_RED_YELLOW}前半后半</span>`, "半后"),
+    action: { kind: "clear", target: "text" },
+    expectedDoc: `${BOTH_RED_YELLOW}前</span>${BG_YELLOW_PLAIN}半后</span>${BOTH_RED_YELLOW}半</span>`,
+    expectedText: `${BOTH_RED_YELLOW}前</span>${BG_YELLOW_PLAIN}半后</span>${BOTH_RED_YELLOW}半</span>`,
+    replaceFrom: 0,
+    replaceTo: `${BOTH_RED_YELLOW}前半后半</span>`.length,
+  },
+  {
+    name: "局部改文字色时保留原背景色",
+    doc: `${BOTH_RED_YELLOW}前半后半</span>`,
+    selection: innerSelection(`${BOTH_RED_YELLOW}前半后半</span>`, "半后"),
+    action: { kind: "set", target: "text", color: "green" },
+    expectedDoc: `${BOTH_RED_YELLOW}前</span>${BOTH_GREEN_YELLOW}半后</span>${BOTH_RED_YELLOW}半</span>`,
+    expectedText: `${BOTH_RED_YELLOW}前</span>${BOTH_GREEN_YELLOW}半后</span>${BOTH_RED_YELLOW}半</span>`,
+    replaceFrom: 0,
+    replaceTo: `${BOTH_RED_YELLOW}前半后半</span>`.length,
+  },
+  {
+    name: "局部清除背景色时保留原文字色",
+    doc: `${BOTH_RED_YELLOW}前半后半</span>`,
+    selection: innerSelection(`${BOTH_RED_YELLOW}前半后半</span>`, "半后"),
+    action: { kind: "clear", target: "background" },
+    expectedDoc: `${BOTH_RED_YELLOW}前</span>${FG_RED_PLAIN}半后</span>${BOTH_RED_YELLOW}半</span>`,
+    expectedText: `${BOTH_RED_YELLOW}前</span>${FG_RED_PLAIN}半后</span>${BOTH_RED_YELLOW}半</span>`,
+    replaceFrom: 0,
+    replaceTo: `${BOTH_RED_YELLOW}前半后半</span>`.length,
+  },
+  {
+    name: "选区跨越多个已有标签：同属性片段合并、不同属性拆分，不产生嵌套",
+    doc: `${FG_RED_PLAIN}甲</span>乙${BG_YELLOW_PLAIN}丙</span>`,
+    selection: {
+      from: 0,
+      to: `${FG_RED_PLAIN}甲</span>乙${BG_YELLOW_PLAIN}丙</span>`.length,
+    },
+    action: { kind: "set", target: "text", color: "blue" },
+    expectedDoc: `${FG_BLUE_PLAIN}甲乙</span>${BOTH_BLUE_YELLOW}丙</span>`,
+    expectedText: `${FG_BLUE_PLAIN}甲乙</span>${BOTH_BLUE_YELLOW}丙</span>`,
+    replaceFrom: 0,
+    replaceTo: `${FG_RED_PLAIN}甲</span>乙${BG_YELLOW_PLAIN}丙</span>`.length,
+  },
+  {
+    name: "选区从已有标签内部跨到另一个标签内部：边界外围颜色保留，只有选中部分变化",
+    doc: `${FG_RED_PLAIN}甲乙</span>丙${FG_RED_PLAIN}丁戊</span>`,
+    selection: (() => {
+      const doc = `${FG_RED_PLAIN}甲乙</span>丙${FG_RED_PLAIN}丁戊</span>`;
+      return { from: doc.indexOf("乙"), to: doc.indexOf("丁") + 1 };
+    })(),
+    action: { kind: "set", target: "background", color: "yellow" },
+    expectedDoc: `${FG_RED_PLAIN}甲</span>${BOTH_RED_YELLOW}乙</span>${BG_YELLOW_PLAIN}丙</span>${BOTH_RED_YELLOW}丁</span>${FG_RED_PLAIN}戊</span>`,
+    expectedText: `${FG_RED_PLAIN}甲</span>${BOTH_RED_YELLOW}乙</span>${BG_YELLOW_PLAIN}丙</span>${BOTH_RED_YELLOW}丁</span>${FG_RED_PLAIN}戊</span>`,
+    replaceFrom: 0,
+    replaceTo: `${FG_RED_PLAIN}甲乙</span>丙${FG_RED_PLAIN}丁戊</span>`.length,
+  },
+  {
+    name: "跨标签清除后移除空属性标签，并把相邻同属性片段合并",
+    doc: `${BOTH_RED_YELLOW}甲</span>${FG_RED_PLAIN}乙</span>`,
+    selection: { from: 0, to: `${BOTH_RED_YELLOW}甲</span>${FG_RED_PLAIN}乙</span>`.length },
+    action: { kind: "clear", target: "text" },
+    expectedDoc: `${BG_YELLOW_PLAIN}甲</span>乙`,
+    expectedText: `${BG_YELLOW_PLAIN}甲</span>乙`,
+    replaceFrom: 0,
+    replaceTo: `${BOTH_RED_YELLOW}甲</span>${FG_RED_PLAIN}乙</span>`.length,
+  },
+  {
+    name: "跨段落选区按段落分别包裹，空行保持原样且不截断",
+    doc: "第一行\n第二行\n\n第四行",
+    selection: { from: 0, to: "第一行\n第二行\n\n第四行".length },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `${FG_RED_PLAIN}第一行\n第二行</span>\n\n${FG_RED_PLAIN}第四行</span>`,
+    expectedText: `${FG_RED_PLAIN}第一行\n第二行</span>\n\n${FG_RED_PLAIN}第四行</span>`,
+    replaceFrom: 0,
+    replaceTo: "第一行\n第二行\n\n第四行".length,
+  },
+  {
+    name: "跨多个列表项：列表前缀保留在颜色标签之外",
+    doc: "- 项目一\n- 项目二",
+    selection: { from: 0, to: "- 项目一\n- 项目二".length },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `- ${FG_RED_PLAIN}项目一</span>\n- ${FG_RED_PLAIN}项目二</span>`,
+    expectedText: `- ${FG_RED_PLAIN}项目一</span>\n- ${FG_RED_PLAIN}项目二</span>`,
+    replaceFrom: 0,
+    replaceTo: "- 项目一\n- 项目二".length,
+  },
+  {
+    name: "有序列表前缀保留在颜色标签之外",
+    doc: "1. 第一\n2. 第二",
+    selection: { from: 0, to: "1. 第一\n2. 第二".length },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `1. ${FG_RED_PLAIN}第一</span>\n2. ${FG_RED_PLAIN}第二</span>`,
+    expectedText: `1. ${FG_RED_PLAIN}第一</span>\n2. ${FG_RED_PLAIN}第二</span>`,
+    replaceFrom: 0,
+    replaceTo: "1. 第一\n2. 第二".length,
+  },
+  {
+    name: "标题前缀 # 保留在颜色标签之外",
+    doc: "# 标题",
+    selection: { from: 0, to: 4 },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `# ${FG_RED_PLAIN}标题</span>`,
+    expectedText: `# ${FG_RED_PLAIN}标题</span>`,
+    replaceFrom: 0,
+    replaceTo: 4,
+  },
+  {
+    name: "只选中标题文字时前缀完全不受影响",
+    doc: "## 标题文字",
+    selection: innerSelection("## 标题文字", "标题"),
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `## ${FG_RED_PLAIN}标题</span>文字`,
+    expectedText: `${FG_RED_PLAIN}标题</span>`,
+    replaceFrom: 3,
+    replaceTo: 5,
+  },
+  {
+    name: "引用块前缀 > 保留在颜色标签之外",
+    doc: "> 引用 内容",
+    selection: { from: 0, to: "> 引用 内容".length },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `> ${FG_RED_PLAIN}引用 内容</span>`,
+    expectedText: `> ${FG_RED_PLAIN}引用 内容</span>`,
+    replaceFrom: 0,
+    replaceTo: "> 引用 内容".length,
+  },
+  {
+    name: "只选中引用文字时前缀完全不受影响",
+    doc: "> 引用",
+    selection: innerSelection("> 引用", "引用"),
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `> ${FG_RED_PLAIN}引用</span>`,
+    expectedText: `${FG_RED_PLAIN}引用</span>`,
+    replaceFrom: 2,
+    replaceTo: 4,
+  },
+  {
+    name: "表格：管道符与分隔行保留在颜色标签之外，每个单元格独立包裹",
+    doc: "| 甲 | 乙 |\n|---|---|\n| 丙 | 丁 |",
+    selection: { from: 0, to: "| 甲 | 乙 |\n|---|---|\n| 丙 | 丁 |".length },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `| ${FG_RED_PLAIN}甲</span> | ${FG_RED_PLAIN}乙</span> |\n|---|---|\n| ${FG_RED_PLAIN}丙</span> | ${FG_RED_PLAIN}丁</span> |`,
+    expectedText: `| ${FG_RED_PLAIN}甲</span> | ${FG_RED_PLAIN}乙</span> |\n|---|---|\n| ${FG_RED_PLAIN}丙</span> | ${FG_RED_PLAIN}丁</span> |`,
+    replaceFrom: 0,
+    replaceTo: "| 甲 | 乙 |\n|---|---|\n| 丙 | 丁 |".length,
+  },
+  {
+    name: "只选中表格单元格文字时管道符与空格不受影响",
+    doc: "| 甲 | 乙 |",
+    selection: innerSelection("| 甲 | 乙 |", "甲"),
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `| ${FG_RED_PLAIN}甲</span> | 乙 |`,
+    expectedText: `${FG_RED_PLAIN}甲</span>`,
+    replaceFrom: 2,
+    replaceTo: 3,
+  },
+  {
+    name: "选中整段已有 span 加前后普通文字时，所有选中文字叠加背景色且保留原文字色",
+    doc: `前${FG_RED_PLAIN}文字</span>后`,
+    selection: { from: 0, to: `前${FG_RED_PLAIN}文字</span>后`.length },
+    action: { kind: "set", target: "background", color: "yellow" },
+    expectedDoc: `${BG_YELLOW_PLAIN}前</span>${BOTH_RED_YELLOW}文字</span>${BG_YELLOW_PLAIN}后</span>`,
+    expectedText: `${BG_YELLOW_PLAIN}前</span>${BOTH_RED_YELLOW}文字</span>${BG_YELLOW_PLAIN}后</span>`,
+    replaceFrom: 0,
+    replaceTo: `前${FG_RED_PLAIN}文字</span>后`.length,
+  },
+  {
+    name: "UTF-16 偏移：emoji 代理对按字符偏移正确处理",
+    doc: "a中😀b",
+    selection: { from: 2, to: 4 },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `a中${FG_RED_PLAIN}😀</span>b`,
+    expectedText: `${FG_RED_PLAIN}😀</span>`,
+    replaceFrom: 2,
+    replaceTo: 4,
+  },
+];
+
+const structureRejectedCases: ApplyCase[] = [
+  {
+    name: "选区只包含空行空白时不做任何操作",
+    doc: "甲\n \n乙",
+    selection: { from: 1, to: 3 },
+    action: { kind: "set", target: "text", color: "red" },
+    expected: null,
+  },
+  {
+    name: "多行普通文字中清除不存在的文字色不做任何操作",
+    doc: "甲\n乙",
+    selection: { from: 0, to: 3 },
+    action: { kind: "clear", target: "text" },
+    expected: null,
+  },
+  {
+    name: "只选中换行符时不做任何操作",
+    doc: "甲\n乙",
+    selection: { from: 1, to: 2 },
+    action: { kind: "set", target: "text", color: "red" },
+    expected: null,
+  },
+];
+
+describe("applyColorAction 选区局部编辑与文档结构", () => {
+  it.each(structureCases)(
+    "$name",
+    ({ doc, selection, action, expectedDoc, expectedText, replaceFrom, replaceTo }) => {
+      expect(applyColorAction(doc, selection, action)).toEqual({
+        doc: expectedDoc,
+        replace: { from: replaceFrom, to: replaceTo, text: expectedText },
+        selection: { from: replaceFrom, to: replaceFrom + expectedText.length },
+        notices: [],
+      });
+    },
+  );
+
+  it.each(structureRejectedCases)("$name", ({ doc, selection, action, expected }) => {
     expect(applyColorAction(doc, selection, action)).toEqual(expected);
   });
 });

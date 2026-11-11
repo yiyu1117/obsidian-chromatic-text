@@ -1,3 +1,4 @@
+import { normalizeHex } from "../hex";
 import { PRESET_PALETTE, isPresetColor, type PresetColor } from "../palette";
 import type {
   ColorAction,
@@ -10,11 +11,10 @@ function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-interface LegacyColor {
-  readonly raw: string;
-}
-
-type ColorState = PresetColor | LegacyColor;
+type StoredColor =
+  | { kind: "preset"; name: PresetColor }
+  | { kind: "custom"; hex: string }
+  | { kind: "legacy"; raw: string };
 
 interface SpanExtras {
   classes: string[];
@@ -28,8 +28,8 @@ interface ManagedSpan {
   innerEnd: number;
   closeEnd: number;
   inner: string;
-  fg?: ColorState;
-  bg?: ColorState;
+  fg?: StoredColor;
+  bg?: StoredColor;
   extras: SpanExtras;
   unmanageable: boolean;
 }
@@ -37,11 +37,25 @@ interface ManagedSpan {
 const INLINE_HTML_TAG = /^<\/?[a-zA-Z][^>]*>/;
 const OPEN_TAG_PATTERN = /<(span|font)\b([^>]*)>/gi;
 
-function colorKey(value: ColorState | undefined): string {
+function colorKey(value: StoredColor | undefined): string {
   if (value === undefined) {
     return "";
   }
-  return typeof value === "string" ? `preset:${value}` : `raw:${value.raw}`;
+  if (value.kind === "preset") {
+    return `preset:${value.name}`;
+  }
+  if (value.kind === "custom") {
+    return `custom:${value.hex}`;
+  }
+  return `legacy:${value.raw}`;
+}
+
+function parseCustomColor(value: string | undefined): StoredColor | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const hex = normalizeHex(value);
+  return hex === null ? undefined : { kind: "custom", hex };
 }
 
 function extrasKey(extras: SpanExtras | undefined): string {
@@ -164,22 +178,32 @@ function scanColorSpans(doc: string): ManagedSpan[] {
     }
 
     const attributes = parseAttributes(match[2] ?? "", tagName);
-    let fg: ColorState | undefined;
-    let bg: ColorState | undefined;
+    let fg: StoredColor | undefined;
+    let bg: StoredColor | undefined;
     let unmanageable = closing.nested;
 
     for (const token of attributes.classes) {
       if (token.startsWith("ct-fg-")) {
         const name = token.slice("ct-fg-".length);
         if (isPresetColor(name)) {
-          fg = name;
+          fg = { kind: "preset", name };
+        } else if (name === "custom") {
+          fg = parseCustomColor(attributes.color);
+          if (fg === undefined) {
+            unmanageable = true;
+          }
         } else {
           unmanageable = true;
         }
       } else if (token.startsWith("ct-bg-")) {
         const name = token.slice("ct-bg-".length);
         if (isPresetColor(name)) {
-          bg = name;
+          bg = { kind: "preset", name };
+        } else if (name === "custom") {
+          bg = parseCustomColor(attributes.backgroundColor);
+          if (bg === undefined) {
+            unmanageable = true;
+          }
         } else {
           unmanageable = true;
         }
@@ -187,10 +211,10 @@ function scanColorSpans(doc: string): ManagedSpan[] {
     }
 
     if (fg === undefined && attributes.color !== undefined) {
-      fg = { raw: attributes.color };
+      fg = { kind: "legacy", raw: attributes.color };
     }
     if (bg === undefined && attributes.backgroundColor !== undefined) {
-      bg = { raw: attributes.backgroundColor };
+      bg = { kind: "legacy", raw: attributes.backgroundColor };
     }
 
     const extras: SpanExtras = {
@@ -591,8 +615,8 @@ export function isSelectionColorable(doc: string, selection: EditorSelection): b
 }
 
 function buildOpenTag(
-  fg: ColorState | undefined,
-  bg: ColorState | undefined,
+  fg: StoredColor | undefined,
+  bg: StoredColor | undefined,
   extras: SpanExtras | undefined,
 ): string {
   const classes: string[] = extras === undefined ? [] : [...extras.classes];
@@ -600,17 +624,23 @@ function buildOpenTag(
   const attrs: string[] = extras === undefined ? [] : [...extras.attrs];
 
   if (fg !== undefined) {
-    if (typeof fg === "string") {
-      classes.push(`ct-fg-${fg}`);
-      styles.push(`color:${PRESET_PALETTE[fg].text.light}`);
+    if (fg.kind === "preset") {
+      classes.push(`ct-fg-${fg.name}`);
+      styles.push(`color:${PRESET_PALETTE[fg.name].text.light}`);
+    } else if (fg.kind === "custom") {
+      classes.push("ct-fg-custom");
+      styles.push(`color:${fg.hex}`);
     } else {
       styles.push(`color:${fg.raw}`);
     }
   }
   if (bg !== undefined) {
-    if (typeof bg === "string") {
-      classes.push(`ct-bg-${bg}`);
-      styles.push(`background-color:${PRESET_PALETTE[bg].background.light}`);
+    if (bg.kind === "preset") {
+      classes.push(`ct-bg-${bg.name}`);
+      styles.push(`background-color:${PRESET_PALETTE[bg.name].background.light}`);
+    } else if (bg.kind === "custom") {
+      classes.push("ct-bg-custom");
+      styles.push(`background-color:${bg.hex}`);
     } else {
       styles.push(`background-color:${bg.raw}`);
     }
@@ -1044,12 +1074,20 @@ export function applyColorAction(
     return null;
   }
 
-  let colorName: PresetColor | undefined;
+  let setColor: StoredColor | undefined;
   if (action.kind === "set") {
-    if (typeof action.color !== "string" || !isPresetColor(action.color)) {
-      return null;
+    if (typeof action.color === "string") {
+      if (!isPresetColor(action.color)) {
+        return null;
+      }
+      setColor = { kind: "preset", name: action.color };
+    } else {
+      const hex = normalizeHex(action.color.hex);
+      if (hex === null) {
+        return null;
+      }
+      setColor = { kind: "custom", hex };
     }
-    colorName = action.color;
   }
 
   const analysis = analyzeDocument(doc);
@@ -1075,8 +1113,8 @@ export function applyColorAction(
     return null;
   }
 
-  const fgAt = new Array<ColorState | undefined>(doc.length).fill(undefined);
-  const bgAt = new Array<ColorState | undefined>(doc.length).fill(undefined);
+  const fgAt = new Array<StoredColor | undefined>(doc.length).fill(undefined);
+  const bgAt = new Array<StoredColor | undefined>(doc.length).fill(undefined);
   const extrasAt = new Array<SpanExtras | undefined>(doc.length).fill(undefined);
 
   for (const span of affected) {
@@ -1132,9 +1170,9 @@ export function applyColorAction(
     }
     if (action.kind === "set") {
       if (action.target === "text") {
-        fgAt[p] = colorName;
+        fgAt[p] = setColor;
       } else {
-        bgAt[p] = colorName;
+        bgAt[p] = setColor;
       }
     } else if (action.target === "text") {
       fgAt[p] = undefined;
@@ -1186,8 +1224,8 @@ export function applyColorAction(
   };
 
   const ensureSpan = (
-    fg: ColorState | undefined,
-    bg: ColorState | undefined,
+    fg: StoredColor | undefined,
+    bg: StoredColor | undefined,
     extras: SpanExtras | undefined,
   ): void => {
     const key = `${colorKey(fg)}|${colorKey(bg)}|${extrasKey(extras)}`;

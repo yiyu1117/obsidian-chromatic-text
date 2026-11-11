@@ -1,5 +1,8 @@
 import { Editor, Notice, Plugin, type Menu } from "obsidian";
-import { applyColorAction } from "./engine/applyColorAction";
+import {
+  applyColorAction,
+  isSelectionColorable,
+} from "./engine/applyColorAction";
 import { inspectSelection } from "./engine/inspectSelection";
 import type {
   ColorAction,
@@ -36,6 +39,9 @@ export default class ChromaticTextPlugin extends Plugin {
   private addEditorMenuItems(menu: Menu, editor: Editor): void {
     const selection = this.readSelection(editor);
     if (selection === null) {
+      return;
+    }
+    if (!isSelectionColorable(editor.getValue(), selection)) {
       return;
     }
 
@@ -102,6 +108,9 @@ export default class ChromaticTextPlugin extends Plugin {
       editorCheckCallback: (checking, editor) => {
         const selection = this.readSelection(editor);
         if (selection === null) {
+          return false;
+        }
+        if (!isSelectionColorable(editor.getValue(), selection)) {
           return false;
         }
         if (!checking) {

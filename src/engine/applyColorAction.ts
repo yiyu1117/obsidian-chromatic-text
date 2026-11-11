@@ -1,8 +1,32 @@
+import { normalizeHex } from "../hex";
 import { PRESET_PALETTE, isPresetColor, type PresetColor } from "../palette";
 import type { ColorAction, ColorActionResult, EditorSelection } from "./types";
 
 function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+type StoredColor =
+  | { kind: "preset"; name: PresetColor }
+  | { kind: "custom"; hex: string };
+
+function sameStoredColor(
+  left: StoredColor | undefined,
+  right: StoredColor | undefined,
+): boolean {
+  if (left === undefined || right === undefined) {
+    return left === right;
+  }
+  if (left.kind !== right.kind) {
+    return false;
+  }
+  if (left.kind === "preset" && right.kind === "preset") {
+    return left.name === right.name;
+  }
+  if (left.kind === "custom" && right.kind === "custom") {
+    return left.hex === right.hex;
+  }
+  return false;
 }
 
 interface ManagedSpan {
@@ -11,36 +35,76 @@ interface ManagedSpan {
   innerEnd: number;
   closeEnd: number;
   inner: string;
-  fg?: PresetColor;
-  bg?: PresetColor;
+  fg?: StoredColor;
+  bg?: StoredColor;
   unmanageable: boolean;
 }
 
-const MANAGED_SPAN_PATTERN = /<span class="([^"]*)" style="[^"]*">([\s\S]*?)<\/span>/g;
+const MANAGED_SPAN_PATTERN = /<span class="([^"]*)" style="([^"]*)">([\s\S]*?)<\/span>/g;
+
+function readStyleValue(styleAttribute: string, property: string): string | undefined {
+  for (const declaration of styleAttribute.split(";")) {
+    const separator = declaration.indexOf(":");
+    if (separator === -1) {
+      continue;
+    }
+    if (declaration.slice(0, separator).trim() === property) {
+      return declaration.slice(separator + 1).trim();
+    }
+  }
+  return undefined;
+}
+
+function parseCustomColor(
+  styleAttribute: string,
+  property: string,
+): StoredColor | undefined {
+  const value = readStyleValue(styleAttribute, property);
+  if (value === undefined) {
+    return undefined;
+  }
+  const hex = normalizeHex(value);
+  return hex === null ? undefined : { kind: "custom", hex };
+}
 
 function parseManagedSpan(match: RegExpExecArray): ManagedSpan {
   const classAttribute = match[1] ?? "";
-  const inner = match[2] ?? "";
+  const styleAttribute = match[2] ?? "";
+  const inner = match[3] ?? "";
   const openStart = match.index;
   const openTagLength = match[0].indexOf(">") + 1;
   const innerStart = openStart + openTagLength;
 
-  let fg: PresetColor | undefined;
-  let bg: PresetColor | undefined;
+  let fg: StoredColor | undefined;
+  let bg: StoredColor | undefined;
   let unmanageable = false;
 
   for (const token of classAttribute.split(/\s+/)) {
     if (token.startsWith("ct-fg-")) {
       const name = token.slice("ct-fg-".length);
       if (isPresetColor(name)) {
-        fg = name;
+        fg = { kind: "preset", name };
+      } else if (name === "custom") {
+        const custom = parseCustomColor(styleAttribute, "color");
+        if (custom === undefined) {
+          unmanageable = true;
+        } else {
+          fg = custom;
+        }
       } else {
         unmanageable = true;
       }
     } else if (token.startsWith("ct-bg-")) {
       const name = token.slice("ct-bg-".length);
       if (isPresetColor(name)) {
-        bg = name;
+        bg = { kind: "preset", name };
+      } else if (name === "custom") {
+        const custom = parseCustomColor(styleAttribute, "background-color");
+        if (custom === undefined) {
+          unmanageable = true;
+        } else {
+          bg = custom;
+        }
       } else {
         unmanageable = true;
       }
@@ -73,19 +137,29 @@ function scanManagedSpans(doc: string): ManagedSpan[] {
 }
 
 function buildOpenTag(
-  fg: PresetColor | undefined,
-  bg: PresetColor | undefined,
+  fg: StoredColor | undefined,
+  bg: StoredColor | undefined,
 ): string {
   const classes: string[] = [];
   const styles: string[] = [];
 
   if (fg !== undefined) {
-    classes.push(`ct-fg-${fg}`);
-    styles.push(`color:${PRESET_PALETTE[fg].text.light}`);
+    if (fg.kind === "preset") {
+      classes.push(`ct-fg-${fg.name}`);
+      styles.push(`color:${PRESET_PALETTE[fg.name].text.light}`);
+    } else {
+      classes.push("ct-fg-custom");
+      styles.push(`color:${fg.hex}`);
+    }
   }
   if (bg !== undefined) {
-    classes.push(`ct-bg-${bg}`);
-    styles.push(`background-color:${PRESET_PALETTE[bg].background.light}`);
+    if (bg.kind === "preset") {
+      classes.push(`ct-bg-${bg.name}`);
+      styles.push(`background-color:${PRESET_PALETTE[bg.name].background.light}`);
+    } else {
+      classes.push("ct-bg-custom");
+      styles.push(`background-color:${bg.hex}`);
+    }
   }
 
   return `<span class="${classes.join(" ")}" style="${styles.join(";")}">`;
@@ -415,12 +489,20 @@ export function applyColorAction(
     return null;
   }
 
-  let colorName: PresetColor | undefined;
+  let setColor: StoredColor | undefined;
   if (action.kind === "set") {
-    if (typeof action.color !== "string" || !isPresetColor(action.color)) {
-      return null;
+    if (typeof action.color === "string") {
+      if (!isPresetColor(action.color)) {
+        return null;
+      }
+      setColor = { kind: "preset", name: action.color };
+    } else {
+      const hex = normalizeHex(action.color.hex);
+      if (hex === null) {
+        return null;
+      }
+      setColor = { kind: "custom", hex };
     }
-    colorName = action.color;
   }
 
   const spans = scanManagedSpans(doc);
@@ -442,8 +524,8 @@ export function applyColorAction(
   }
 
   const structure = buildStructure(doc);
-  const fgAt = new Array<PresetColor | undefined>(doc.length).fill(undefined);
-  const bgAt = new Array<PresetColor | undefined>(doc.length).fill(undefined);
+  const fgAt = new Array<StoredColor | undefined>(doc.length).fill(undefined);
+  const bgAt = new Array<StoredColor | undefined>(doc.length).fill(undefined);
   const markupMask = new Uint8Array(doc.length);
   const insideManagedMask = new Uint8Array(doc.length);
 
@@ -506,9 +588,9 @@ export function applyColorAction(
     }
     if (action.kind === "set") {
       if (action.target === "text") {
-        fgAt[p] = colorName;
+        fgAt[p] = setColor;
       } else {
-        bgAt[p] = colorName;
+        bgAt[p] = setColor;
       }
     } else if (action.target === "text") {
       fgAt[p] = undefined;
@@ -519,8 +601,8 @@ export function applyColorAction(
 
   const parts: string[] = [];
   let hasOpenSpan = false;
-  let openFg: PresetColor | undefined;
-  let openBg: PresetColor | undefined;
+  let openFg: StoredColor | undefined;
+  let openBg: StoredColor | undefined;
 
   const closeSpan = (): void => {
     if (hasOpenSpan) {
@@ -531,8 +613,12 @@ export function applyColorAction(
     openBg = undefined;
   };
 
-  const ensureSpan = (fg: PresetColor | undefined, bg: PresetColor | undefined): void => {
-    if (hasOpenSpan && fg === openFg && bg === openBg) {
+  const ensureSpan = (fg: StoredColor | undefined, bg: StoredColor | undefined): void => {
+    if (
+      hasOpenSpan &&
+      sameStoredColor(fg, openFg) &&
+      sameStoredColor(bg, openBg)
+    ) {
       return;
     }
     closeSpan();

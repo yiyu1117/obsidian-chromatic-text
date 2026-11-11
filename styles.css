@@ -69,3 +69,122 @@ body.theme-dark .ct-bg-pink {
 body.theme-dark .ct-bg-gray {
   background-color: #2f3136 !important;
 }
+
+.ct-color-panel .ct-panel-section {
+  margin-bottom: 18px;
+}
+
+.ct-color-panel .ct-panel-label {
+  margin-bottom: 8px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.ct-color-panel .ct-panel-targets {
+  display: flex;
+  gap: 8px;
+}
+
+.ct-color-panel .ct-panel-target {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: auto;
+  padding: 8px 10px;
+}
+
+.ct-color-panel .ct-panel-target.is-active {
+  border-color: var(--interactive-accent);
+  background-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.ct-color-panel .ct-target-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background-color: var(--background-modifier-border);
+  font-size: var(--font-ui-smaller);
+}
+
+.ct-color-panel .ct-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ct-color-panel .ct-preset-button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  height: auto;
+  padding: 6px 8px;
+}
+
+.ct-color-panel .ct-preset-button.is-active {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 2px var(--interactive-accent);
+}
+
+.ct-color-panel .ct-swatch-dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 50%;
+}
+
+.ct-color-panel .ct-preset-label {
+  font-size: var(--font-ui-small);
+}
+
+.ct-color-panel .ct-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ct-color-panel .ct-color-input {
+  flex: none;
+  width: 44px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: none;
+  cursor: pointer;
+}
+
+.ct-color-panel .ct-hex-input {
+  flex: 1;
+  font-family: var(--font-monospace);
+}
+
+.ct-color-panel .ct-panel-preview {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-s);
+  background-color: var(--background-secondary);
+}
+
+.ct-color-panel .ct-panel-error {
+  margin-top: 8px;
+  color: var(--text-error);
+  font-size: var(--font-ui-small);
+}
+
+.ct-color-panel .ct-panel-error[hidden] {
+  display: none;
+}
+
+.ct-color-panel .ct-panel-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

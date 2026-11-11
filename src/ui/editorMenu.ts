@@ -2,6 +2,7 @@ import { MenuItem, type Menu } from "obsidian";
 import type { InspectedColor, SelectionInspection } from "../engine/inspectSelection";
 import type { ColorAction, ColorTarget } from "../engine/types";
 import { PRESET_COLORS } from "../palette";
+import { isCurrentPreset } from "./inspection";
 
 interface SubmenuMenu {
   addItem(callback: (item: MenuItem) => unknown): unknown;
@@ -24,10 +25,6 @@ export function supportsSubmenu(): boolean {
   } catch {
     return false;
   }
-}
-
-function isCurrentPreset(current: InspectedColor, name: string): boolean {
-  return current.kind === "preset" && current.name === name;
 }
 
 function addColorSubmenu(

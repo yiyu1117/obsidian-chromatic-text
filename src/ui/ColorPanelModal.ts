@@ -1,8 +1,9 @@
-import { App, Modal } from "obsidian";
+import { App, Component, Modal } from "obsidian";
 import type { SelectionInspection } from "../engine/inspectSelection";
 import type { ColorAction, ColorTarget } from "../engine/types";
 import { normalizeHex } from "../hex";
 import { PRESET_COLORS, PRESET_PALETTE, type PresetColor } from "../palette";
+import { inspectionForTarget, isCurrentPreset } from "./inspection";
 
 export interface ColorPanelOptions {
   initialTarget: ColorTarget;
@@ -26,7 +27,20 @@ const TARGET_ICONS: Record<ColorTarget, string> = {
   background: "底",
 };
 
+const CLEAR_LABELS: Record<ColorTarget, string> = {
+  text: "清除文字颜色",
+  background: "清除背景颜色",
+};
+
+const PREVIEW_PROPERTY: Record<ColorTarget, "color" | "backgroundColor"> = {
+  text: "color",
+  background: "backgroundColor",
+};
+
 export class ColorPanelModal extends Modal {
+  // Obsidian 的 Modal 类型定义并未暴露 Component 的 DOM 事件注册 API；
+  // 用持有的 Component 实例统一注册/清理监听，避免面板关闭后残留回调。
+  private readonly events = new Component();
   private readonly inspection: SelectionInspection;
   private readonly onApply: (action: ColorAction) => boolean;
   private target: ColorTarget;
@@ -49,6 +63,7 @@ export class ColorPanelModal extends Modal {
   }
 
   onOpen(): void {
+    this.events.load();
     this.setTitle("颜色");
     this.contentEl.addClass("ct-color-panel");
 
@@ -60,16 +75,20 @@ export class ColorPanelModal extends Modal {
   }
 
   onClose(): void {
+    this.events.unload();
     this.contentEl.empty();
   }
 
   private initialHexFor(target: ColorTarget): string {
-    const current = target === "text" ? this.inspection.text : this.inspection.background;
+    const current = inspectionForTarget(this.inspection, target);
     if (current.kind === "custom") {
       return current.hex;
     }
     if (current.kind === "preset") {
       return PRESET_PALETTE[current.name][target].light;
+    }
+    if (current.kind === "legacy") {
+      return normalizeHex(current.raw) ?? "#123456";
     }
     return "#123456";
   }
@@ -86,7 +105,7 @@ export class ColorPanelModal extends Modal {
       });
       button.createSpan({ cls: "ct-target-icon", text: TARGET_ICONS[target] });
       button.createSpan({ text: TARGET_LABELS[target] });
-      button.addEventListener("click", () => {
+      this.events.registerDomEvent(button, "click", () => {
         this.target = target;
         this.refreshTargetState();
       });
@@ -107,7 +126,7 @@ export class ColorPanelModal extends Modal {
       });
       const dot = button.createSpan({ cls: "ct-swatch-dot" });
       button.createSpan({ cls: "ct-preset-label", text: preset.label });
-      button.addEventListener("click", () => {
+      this.events.registerDomEvent(button, "click", () => {
         this.runAction(
           { kind: "set", target: this.target, color: preset.name },
           "当前选区无法应用此颜色。",
@@ -139,14 +158,14 @@ export class ColorPanelModal extends Modal {
     this.colorInput.value = this.draftHex;
     this.hexInput.value = this.draftHex;
 
-    this.colorInput.addEventListener("input", () => {
+    this.events.registerDomEvent(this.colorInput, "input", () => {
       this.draftHex = this.colorInput.value;
       this.hexInput.value = this.draftHex;
       this.updatePreview();
       this.clearError();
     });
 
-    this.hexInput.addEventListener("input", () => {
+    this.events.registerDomEvent(this.hexInput, "input", () => {
       const normalized = normalizeHex(this.hexInput.value);
       if (normalized !== null) {
         this.draftHex = normalized;
@@ -156,7 +175,7 @@ export class ColorPanelModal extends Modal {
       }
     });
 
-    this.hexInput.addEventListener("keydown", (event) => {
+    this.events.registerDomEvent(this.hexInput, "keydown", (event) => {
       if (event.key === "Enter") {
         event.preventDefault();
         this.applyCustom();
@@ -182,14 +201,14 @@ export class ColorPanelModal extends Modal {
       text: "应用自定义颜色",
       attr: { type: "button" },
     });
-    applyButton.addEventListener("click", () => this.applyCustom());
+    this.events.registerDomEvent(applyButton, "click", () => this.applyCustom());
 
     this.clearButton = row.createEl("button", {
       cls: "mod-warning",
       text: "清除当前颜色",
       attr: { type: "button" },
     });
-    this.clearButton.addEventListener("click", () => {
+    this.events.registerDomEvent(this.clearButton, "click", () => {
       this.runAction(
         { kind: "clear", target: this.target },
         "当前选区没有可清除的该颜色。",
@@ -200,7 +219,7 @@ export class ColorPanelModal extends Modal {
       text: "取消",
       attr: { type: "button" },
     });
-    cancelButton.addEventListener("click", () => this.close());
+    this.events.registerDomEvent(cancelButton, "click", () => this.close());
   }
 
   private refreshTargetState(): void {
@@ -212,24 +231,20 @@ export class ColorPanelModal extends Modal {
       );
     }
 
-    const current = this.target === "text" ? this.inspection.text : this.inspection.background;
+    const current = inspectionForTarget(this.inspection, this.target);
     for (const { preset, button, dot } of this.presetButtons) {
-      button.classList.toggle(
-        "is-active",
-        current.kind === "preset" && current.name === preset,
-      );
+      button.classList.toggle("is-active", isCurrentPreset(current, preset));
       dot.style.backgroundColor = PRESET_PALETTE[preset][this.target].light;
     }
 
-    this.clearButton.textContent =
-      this.target === "text" ? "清除文字颜色" : "清除背景颜色";
+    this.clearButton.textContent = CLEAR_LABELS[this.target];
     this.updatePreview();
   }
 
   private updatePreview(): void {
-    this.previewEl.style.color = this.target === "text" ? this.draftHex : "";
-    this.previewEl.style.backgroundColor =
-      this.target === "background" ? this.draftHex : "";
+    this.previewEl.style.color = "";
+    this.previewEl.style.backgroundColor = "";
+    this.previewEl.style[PREVIEW_PROPERTY[this.target]] = this.draftHex;
   }
 
   private applyCustom(): void {

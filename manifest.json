@@ -5,6 +5,5 @@
   "minAppVersion": "1.4.0",
   "description": "为选中文字快速设置文字颜色与背景色，并以标准 HTML 标记写入笔记。",
   "author": "yiyu1117",
-  "authorUrl": "",
   "isDesktopOnly": false
 }

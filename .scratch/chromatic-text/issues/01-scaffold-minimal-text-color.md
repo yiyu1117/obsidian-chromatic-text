@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 项目具备可构建的 TypeScript + esbuild 工程，产出 Obsidian 插件所需的 manifest、main.js、styles.css，Vitest 可运行。
 - [ ] 插件在 Obsidian 1.13.4 中加载无报错，目标 vault 可启用。
@@ -13,3 +13,7 @@
 - [ ] 深色模式下该预设色显示为亮红色（主题覆盖生效）。
 - [ ] 颜色引擎的第一个单测通过（单行、普通文字、预设红色）。
 - [ ] 构建产物复制到 `408专业课` vault 后可手工验收上述行为。
+
+## Comments
+
+实现完成并合入集成分支 `feat/chromatic-text`（合并提交 `90a8fb4`）。工程骨架、最小颜色引擎、红色文字右键路径与深色覆盖均已落地。最终全量验证见 ticket 06 与代码审查修复提交 `199a64a`：198 条测试通过、构建通过，产物已部署到 `408专业课` vault 插件目录。Obsidian 内的实际加载与视觉验收仍待人工完成。

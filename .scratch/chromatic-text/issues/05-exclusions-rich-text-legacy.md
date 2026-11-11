@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 代码块、行内代码、数学块、frontmatter 内无颜色菜单项，命令不可用。
 - [ ] 粗体、斜体、粗斜体文字上色后视觉样式保持，单测覆盖。
@@ -12,3 +12,7 @@
 - [ ] 已有 `span style` 与 `font color` 标记能被改色和清除，无嵌套残留。
 - [ ] 单测覆盖以上场景。
 - [ ] 在真实笔记中手工验收通过。
+
+## Comments
+
+实现完成并合入集成分支 `feat/chromatic-text`（合并提交 `360ea3e`）。已实现围栏/缩进代码块、行内代码、数学块、frontmatter 排除；粗体/斜体转 `<b>`/`<i>`；公式、双链、行内代码 notices；旧 `<span style>` 与 `<font color>` 的识别、改色与清除。代码审查补齐了缩进代码块、旧标记 inspect 与行内公式提示。最终验证：198 条测试通过、构建通过。真实笔记中的渲染与提示验收仍待人工完成。

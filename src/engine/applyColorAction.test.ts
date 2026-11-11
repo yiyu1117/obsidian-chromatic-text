@@ -497,6 +497,13 @@ const customSetCases: SetPresetCase[] = [
     action: { kind: "set", target: "background", color: { hex: "#abcdef" } },
     markup: '<span class="ct-bg-custom" style="background-color:#abcdef">文字</span>',
   },
+  {
+    name: "三位自定义色补齐为六位小写",
+    doc: "文字",
+    selection: { from: 0, to: 2 },
+    action: { kind: "set", target: "text", color: { hex: "#AbC" } },
+    markup: '<span class="ct-fg-custom" style="color:#aabbcc">文字</span>',
+  },
 ];
 
 describe("applyColorAction 预设色", () => {

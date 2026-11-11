@@ -63,6 +63,7 @@ function addColorSubmenu(
       entry
         .setTitle("+ 自定义…")
         .setIcon("pipette")
+        .setChecked(current.kind === "custom")
         .onClick(() => handlers.openPanel(target)),
     );
 

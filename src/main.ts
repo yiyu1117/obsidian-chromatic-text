@@ -1,8 +1,7 @@
 import { Editor, Plugin } from "obsidian";
 import { applyColorAction } from "./engine/applyColorAction";
-import { PRESET_PALETTE } from "./palette";
-
-const RED = PRESET_PALETTE.red;
+import type { ColorAction } from "./engine/types";
+import { PRESET_COLORS } from "./palette";
 
 export default class ChromaticTextPlugin extends Plugin {
   onload(): void {
@@ -12,28 +11,64 @@ export default class ChromaticTextPlugin extends Plugin {
           return;
         }
 
+        for (const preset of PRESET_COLORS) {
+          menu.addItem((item) =>
+            item
+              .setTitle(`文字颜色：${preset.label}`)
+              .setIcon("palette")
+              .onClick(() =>
+                this.applyAction(editor, {
+                  kind: "set",
+                  target: "text",
+                  color: preset.name,
+                }),
+              ),
+          );
+        }
+
+        menu.addSeparator();
+
+        for (const preset of PRESET_COLORS) {
+          menu.addItem((item) =>
+            item
+              .setTitle(`背景颜色：${preset.label}`)
+              .setIcon("highlighter")
+              .onClick(() =>
+                this.applyAction(editor, {
+                  kind: "set",
+                  target: "background",
+                  color: preset.name,
+                }),
+              ),
+          );
+        }
+
+        menu.addSeparator();
+
         menu.addItem((item) =>
           item
-            .setTitle(`文字颜色：${RED.label}`)
-            .setIcon("palette")
-            .onClick(() => this.applyTextColor(editor)),
+            .setTitle("清除文字颜色")
+            .setIcon("eraser")
+            .onClick(() => this.applyAction(editor, { kind: "clear", target: "text" })),
+        );
+
+        menu.addItem((item) =>
+          item
+            .setTitle("清除背景颜色")
+            .setIcon("eraser")
+            .onClick(() => this.applyAction(editor, { kind: "clear", target: "background" })),
         );
       }),
     );
   }
 
-  private applyTextColor(editor: Editor): void {
+  private applyAction(editor: Editor, action: ColorAction): void {
     const selection = {
       from: editor.posToOffset(editor.getCursor("from")),
       to: editor.posToOffset(editor.getCursor("to")),
     };
 
-    const result = applyColorAction(editor.getValue(), selection, {
-      kind: "set",
-      target: "text",
-      color: "red",
-    });
-
+    const result = applyColorAction(editor.getValue(), selection, action);
     if (!result) {
       return;
     }

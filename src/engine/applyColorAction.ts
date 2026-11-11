@@ -512,17 +512,21 @@ function hasWikilinkInSelection(
   selection: EditorSelection,
   insideManagedMask: Uint8Array,
 ): boolean {
+  // 单次前向扫描：先记住出现过的 "[["，再遇到任意 "]]" 即命中。
+  // 避免旧实现「每个 [[ 都向后扫到选区末尾」在大量未闭合双链时退化为 O(n²)。
+  let pendingOpen = false;
+
   for (let i = selection.from; i + 1 < selection.to; i++) {
-    if (insideManagedMask[i] === 1 || doc.charAt(i) !== "[" || doc.charAt(i + 1) !== "[") {
+    if (insideManagedMask[i] === 1) {
       continue;
     }
-    if (isEscapedAt(doc, i)) {
+    if (doc.charAt(i) === "[" && doc.charAt(i + 1) === "[" && !isEscapedAt(doc, i)) {
+      pendingOpen = true;
+      i += 1;
       continue;
     }
-    for (let j = i + 2; j + 1 < selection.to; j++) {
-      if (doc.charAt(j) === "]" && doc.charAt(j + 1) === "]" && !isEscapedAt(doc, j)) {
-        return true;
-      }
+    if (pendingOpen && doc.charAt(i) === "]" && doc.charAt(i + 1) === "]" && !isEscapedAt(doc, i)) {
+      return true;
     }
   }
   return false;

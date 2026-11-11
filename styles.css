@@ -1,3 +1,71 @@
 body.theme-dark .ct-fg-red {
   color: #ff6b6b !important;
 }
+
+body.theme-dark .ct-fg-orange {
+  color: #ffa94d !important;
+}
+
+body.theme-dark .ct-fg-yellow {
+  color: #ffd43b !important;
+}
+
+body.theme-dark .ct-fg-green {
+  color: #69db7c !important;
+}
+
+body.theme-dark .ct-fg-cyan {
+  color: #66d9e8 !important;
+}
+
+body.theme-dark .ct-fg-blue {
+  color: #74c0fc !important;
+}
+
+body.theme-dark .ct-fg-purple {
+  color: #b197fc !important;
+}
+
+body.theme-dark .ct-fg-pink {
+  color: #f783ac !important;
+}
+
+body.theme-dark .ct-fg-gray {
+  color: #adb5bd !important;
+}
+
+body.theme-dark .ct-bg-red {
+  background-color: #4a2020 !important;
+}
+
+body.theme-dark .ct-bg-orange {
+  background-color: #4a2a10 !important;
+}
+
+body.theme-dark .ct-bg-yellow {
+  background-color: #443a10 !important;
+}
+
+body.theme-dark .ct-bg-green {
+  background-color: #1a3a22 !important;
+}
+
+body.theme-dark .ct-bg-cyan {
+  background-color: #12353a !important;
+}
+
+body.theme-dark .ct-bg-blue {
+  background-color: #163045 !important;
+}
+
+body.theme-dark .ct-bg-purple {
+  background-color: #2e2450 !important;
+}
+
+body.theme-dark .ct-bg-pink {
+  background-color: #441f30 !important;
+}
+
+body.theme-dark .ct-bg-gray {
+  background-color: #2f3136 !important;
+}

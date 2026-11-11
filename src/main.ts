@@ -1,13 +1,27 @@
-import { Editor, Plugin } from "obsidian";
-import { applyColorAction } from "./engine/applyColorAction";
-import type { ColorAction } from "./engine/types";
+import { Editor, Notice, Plugin } from "obsidian";
+import { applyColorAction, isSelectionColorable } from "./engine/applyColorAction";
+import type { ColorAction, NoticeKind } from "./engine/types";
 import { PRESET_COLORS } from "./palette";
+
+const NOTICE_LABELS: Record<NoticeKind, string> = {
+  math: "数学公式",
+  wikilink: "双链",
+  "inline-code": "行内代码",
+};
 
 export default class ChromaticTextPlugin extends Plugin {
   onload(): void {
     this.registerEvent(
       this.app.workspace.on("editor-menu", (menu, editor) => {
         if (!editor.somethingSelected()) {
+          return;
+        }
+
+        const selection = {
+          from: editor.posToOffset(editor.getCursor("from")),
+          to: editor.posToOffset(editor.getCursor("to")),
+        };
+        if (!isSelectionColorable(editor.getValue(), selection)) {
           return;
         }
 
@@ -82,5 +96,16 @@ export default class ChromaticTextPlugin extends Plugin {
       editor.offsetToPos(result.selection.from),
       editor.offsetToPos(result.selection.to),
     );
+
+    this.showNotices(result.notices);
+  }
+
+  private showNotices(notices: NoticeKind[]): void {
+    if (notices.length === 0) {
+      return;
+    }
+
+    const labels = notices.map((notice) => NOTICE_LABELS[notice]).join("、");
+    new Notice(`已上色。注意：颜色区域内的${labels}会失效并显示为普通文本。`);
   }
 }

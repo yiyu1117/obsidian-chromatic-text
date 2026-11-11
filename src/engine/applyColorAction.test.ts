@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyColorAction } from "./applyColorAction";
+import { applyColorAction, isSelectionColorable } from "./applyColorAction";
 import type { ColorAction, ColorActionResult, EditorSelection } from "./types";
 
 interface ApplyCase {
@@ -669,5 +669,521 @@ describe("applyColorAction 选区局部编辑与文档结构", () => {
 
   it.each(structureRejectedCases)("$name", ({ doc, selection, action, expected }) => {
     expect(applyColorAction(doc, selection, action)).toEqual(expected);
+  });
+});
+
+interface ExclusionCase {
+  name: string;
+  doc: string;
+  selection: EditorSelection;
+  colorable: boolean;
+}
+
+function textSelection(doc: string, text: string, occurrence = 0): EditorSelection {
+  let from = -1;
+  let cursor = 0;
+  for (let i = 0; i <= occurrence; i++) {
+    from = doc.indexOf(text, cursor);
+    cursor = from + text.length;
+  }
+  return { from, to: from + text.length };
+}
+
+const FENCED_CODE_DOC = "前面\n```\n代码内容\n```\n后面";
+const UNCLOSED_FENCED_CODE_DOC = "前面\n```\n代码内容";
+const TILDE_FENCED_CODE_DOC = "前面\n~~~\n代码内容\n~~~\n后面";
+const DISPLAY_MATH_DOC = "前面\n$$\nx + y\n$$\n后面";
+const FRONTMATTER_DOC = "---\ntitle: 测试标题\n---\n正文内容";
+
+const exclusionCases: ExclusionCase[] = [
+  {
+    name: "普通文字可以上色",
+    doc: "普通文字",
+    selection: { from: 0, to: 4 },
+    colorable: true,
+  },
+  {
+    name: "空选区不可上色",
+    doc: "普通文字",
+    selection: { from: 2, to: 2 },
+    colorable: false,
+  },
+  {
+    name: "反选区不可上色",
+    doc: "普通文字",
+    selection: { from: 3, to: 1 },
+    colorable: false,
+  },
+  {
+    name: "越界选区不可上色",
+    doc: "普通文字",
+    selection: { from: 0, to: 99 },
+    colorable: false,
+  },
+  {
+    name: "选区完全位于围栏代码块内不可上色",
+    doc: FENCED_CODE_DOC,
+    selection: textSelection(FENCED_CODE_DOC, "代码内容"),
+    colorable: false,
+  },
+  {
+    name: "选区仅覆盖代码块围栏也不可上色",
+    doc: FENCED_CODE_DOC,
+    selection: textSelection(FENCED_CODE_DOC, "```"),
+    colorable: false,
+  },
+  {
+    name: "跨出代码块的选区保守地不可上色",
+    doc: FENCED_CODE_DOC,
+    selection: { from: 0, to: FENCED_CODE_DOC.length },
+    colorable: false,
+  },
+  {
+    name: "未闭合的围栏代码块延伸到文档尾，内部不可上色",
+    doc: UNCLOSED_FENCED_CODE_DOC,
+    selection: textSelection(UNCLOSED_FENCED_CODE_DOC, "代码内容"),
+    colorable: false,
+  },
+  {
+    name: "波浪线围栏代码块内部不可上色",
+    doc: TILDE_FENCED_CODE_DOC,
+    selection: textSelection(TILDE_FENCED_CODE_DOC, "代码内容"),
+    colorable: false,
+  },
+  {
+    name: "选区完全位于行内代码内不可上色",
+    doc: "前面`代码`后面",
+    selection: textSelection("前面`代码`后面", "代码"),
+    colorable: false,
+  },
+  {
+    name: "包含行内代码但跨出其中的选区仍可上色",
+    doc: "前面`代码`后面",
+    selection: { from: 0, to: "前面`代码`后面".length },
+    colorable: true,
+  },
+  {
+    name: "选区完全位于数学块内不可上色",
+    doc: DISPLAY_MATH_DOC,
+    selection: textSelection(DISPLAY_MATH_DOC, "x + y"),
+    colorable: false,
+  },
+  {
+    name: "选区完整包含数学块并延伸出外部时可以上色（由 notices 提示）",
+    doc: DISPLAY_MATH_DOC,
+    selection: { from: 0, to: DISPLAY_MATH_DOC.length },
+    colorable: true,
+  },
+  {
+    name: "选区从数学块内部延伸到外部时保守地不可上色",
+    doc: DISPLAY_MATH_DOC,
+    selection: {
+      from: DISPLAY_MATH_DOC.indexOf("x + y"),
+      to: DISPLAY_MATH_DOC.length,
+    },
+    colorable: false,
+  },
+  {
+    name: "选区完全位于行内公式内不可上色",
+    doc: "前面$x$后面",
+    selection: textSelection("前面$x$后面", "x"),
+    colorable: false,
+  },
+  {
+    name: "选区完全位于 frontmatter 内不可上色",
+    doc: FRONTMATTER_DOC,
+    selection: textSelection(FRONTMATTER_DOC, "测试标题"),
+    colorable: false,
+  },
+  {
+    name: "frontmatter 之后的正文可以上色",
+    doc: FRONTMATTER_DOC,
+    selection: textSelection(FRONTMATTER_DOC, "正文内容"),
+    colorable: true,
+  },
+  {
+    name: "frontmatter 分隔线的后半段也属于排除区",
+    doc: FRONTMATTER_DOC,
+    selection: textSelection(FRONTMATTER_DOC, "---", 1),
+    colorable: false,
+  },
+];
+
+const richTextCases: StructureCase[] = [
+  {
+    name: "粗体 Markdown 转换为 <b> 标签",
+    doc: "**粗体**",
+    selection: { from: 0, to: "**粗体**".length },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `${FG_RED_PLAIN}<b>粗体</b></span>`,
+    expectedText: `${FG_RED_PLAIN}<b>粗体</b></span>`,
+    replaceFrom: 0,
+    replaceTo: "**粗体**".length,
+  },
+  {
+    name: "斜体 Markdown 转换为 <i> 标签",
+    doc: "*斜体*",
+    selection: { from: 0, to: "*斜体*".length },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `${FG_RED_PLAIN}<i>斜体</i></span>`,
+    expectedText: `${FG_RED_PLAIN}<i>斜体</i></span>`,
+    replaceFrom: 0,
+    replaceTo: "*斜体*".length,
+  },
+  {
+    name: "粗斜体 Markdown 转换为 <b><i> 嵌套标签",
+    doc: "***粗斜体***",
+    selection: { from: 0, to: "***粗斜体***".length },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `${FG_RED_PLAIN}<b><i>粗斜体</i></b></span>`,
+    expectedText: `${FG_RED_PLAIN}<b><i>粗斜体</i></b></span>`,
+    replaceFrom: 0,
+    replaceTo: "***粗斜体***".length,
+  },
+  {
+    name: "嵌套的粗体与斜体组合正确转换",
+    doc: "**粗 *斜* 体**",
+    selection: { from: 0, to: "**粗 *斜* 体**".length },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `${FG_RED_PLAIN}<b>粗 <i>斜</i> 体</b></span>`,
+    expectedText: `${FG_RED_PLAIN}<b>粗 <i>斜</i> 体</b></span>`,
+    replaceFrom: 0,
+    replaceTo: "**粗 *斜* 体**".length,
+  },
+  {
+    name: "只选中粗体文字而不含 Markdown 标记时不生成标签",
+    doc: "**粗体**",
+    selection: innerSelection("**粗体**", "粗体"),
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `**${FG_RED_PLAIN}粗体</span>**`,
+    expectedText: `${FG_RED_PLAIN}粗体</span>`,
+    replaceFrom: 2,
+    replaceTo: 4,
+  },
+  {
+    name: "粗体区域内的 HTML 特殊字符仍然正确转义",
+    doc: "**a<b**",
+    selection: { from: 0, to: "**a<b**".length },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `${FG_RED_PLAIN}<b>a&lt;b</b></span>`,
+    expectedText: `${FG_RED_PLAIN}<b>a&lt;b</b></span>`,
+    replaceFrom: 0,
+    replaceTo: "**a<b**".length,
+  },
+  {
+    name: "背景色同样保留粗体视觉",
+    doc: "**粗**",
+    selection: { from: 0, to: "**粗**".length },
+    action: { kind: "set", target: "background", color: "yellow" },
+    expectedDoc: `${BG_YELLOW_PLAIN}<b>粗</b></span>`,
+    expectedText: `${BG_YELLOW_PLAIN}<b>粗</b></span>`,
+    replaceFrom: 0,
+    replaceTo: "**粗**".length,
+  },
+  {
+    name: "已有颜色标签内部的 <b> 标签在改色时原样保留",
+    doc: `${FG_RED_PLAIN}<b>粗体</b></span>`,
+    selection: innerSelection(`${FG_RED_PLAIN}<b>粗体</b></span>`, "粗体"),
+    action: { kind: "set", target: "text", color: "blue" },
+    expectedDoc: `<b>${FG_BLUE_PLAIN}粗体</span></b>`,
+    expectedText: `<b>${FG_BLUE_PLAIN}粗体</span></b>`,
+    replaceFrom: 0,
+    replaceTo: `${FG_RED_PLAIN}<b>粗体</b></span>`.length,
+  },
+];
+
+describe("applyColorAction 富文本兼容", () => {
+  it.each(richTextCases)(
+    "$name",
+    ({ doc, selection, action, expectedDoc, expectedText, replaceFrom, replaceTo }) => {
+      expect(applyColorAction(doc, selection, action)).toEqual({
+        doc: expectedDoc,
+        replace: { from: replaceFrom, to: replaceTo, text: expectedText },
+        selection: { from: replaceFrom, to: replaceFrom + expectedText.length },
+        notices: [],
+      });
+    },
+  );
+});
+
+interface NoticesCase {
+  name: string;
+  doc: string;
+  selection: EditorSelection;
+  action: ColorAction;
+  expectedDoc: string;
+  expectedText: string;
+  replaceFrom: number;
+  replaceTo: number;
+  notices: ColorActionResult["notices"];
+}
+
+const noticesCases: NoticesCase[] = [
+  {
+    name: "选区含有行内公式时允许上色并提示 math",
+    doc: "前$x$后",
+    selection: { from: 0, to: "前$x$后".length },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `${FG_RED_PLAIN}前$x$后</span>`,
+    expectedText: `${FG_RED_PLAIN}前$x$后</span>`,
+    replaceFrom: 0,
+    replaceTo: "前$x$后".length,
+    notices: ["math"],
+  },
+  {
+    name: "选区完整包含数学块时允许上色并提示 math",
+    doc: DISPLAY_MATH_DOC,
+    selection: { from: 0, to: DISPLAY_MATH_DOC.length },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `${FG_RED_PLAIN}${DISPLAY_MATH_DOC}</span>`,
+    expectedText: `${FG_RED_PLAIN}${DISPLAY_MATH_DOC}</span>`,
+    replaceFrom: 0,
+    replaceTo: DISPLAY_MATH_DOC.length,
+    notices: ["math"],
+  },
+  {
+    name: "选区含有双链时允许上色并提示 wikilink",
+    doc: "前[[链接]]后",
+    selection: { from: 0, to: "前[[链接]]后".length },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `${FG_RED_PLAIN}前[[链接]]后</span>`,
+    expectedText: `${FG_RED_PLAIN}前[[链接]]后</span>`,
+    replaceFrom: 0,
+    replaceTo: "前[[链接]]后".length,
+    notices: ["wikilink"],
+  },
+  {
+    name: "选区含有行内代码时允许上色并提示 inline-code",
+    doc: "前`代码`后",
+    selection: { from: 0, to: "前`代码`后".length },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `${FG_RED_PLAIN}前\`代码\`后</span>`,
+    expectedText: `${FG_RED_PLAIN}前\`代码\`后</span>`,
+    replaceFrom: 0,
+    replaceTo: "前`代码`后".length,
+    notices: ["inline-code"],
+  },
+  {
+    name: "同时含有公式、双链与行内代码时按固定顺序去重提示",
+    doc: "`码` $x$ [[链]]",
+    selection: { from: 0, to: "`码` $x$ [[链]]".length },
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `${FG_RED_PLAIN}\`码\` $x$ [[链]]</span>`,
+    expectedText: `${FG_RED_PLAIN}\`码\` $x$ [[链]]</span>`,
+    replaceFrom: 0,
+    replaceTo: "`码` $x$ [[链]]".length,
+    notices: ["math", "wikilink", "inline-code"],
+  },
+  {
+    name: "多处行内代码只提示一次 inline-code",
+    doc: "`甲` 与 `乙`",
+    selection: { from: 0, to: "`甲` 与 `乙`".length },
+    action: { kind: "set", target: "background", color: "yellow" },
+    expectedDoc: `${BG_YELLOW_PLAIN}\`甲\` 与 \`乙\`</span>`,
+    expectedText: `${BG_YELLOW_PLAIN}\`甲\` 与 \`乙\`</span>`,
+    replaceFrom: 0,
+    replaceTo: "`甲` 与 `乙`".length,
+    notices: ["inline-code"],
+  },
+  {
+    name: "清除颜色时不产生失效语法提示",
+    doc: `${FG_RED_PLAIN}前\`代码\`后</span>`,
+    selection: innerSelection(`${FG_RED_PLAIN}前\`代码\`后</span>`, "前`代码`后"),
+    action: { kind: "clear", target: "text" },
+    expectedDoc: "前`代码`后",
+    expectedText: "前`代码`后",
+    replaceFrom: 0,
+    replaceTo: `${FG_RED_PLAIN}前\`代码\`后</span>`.length,
+    notices: [],
+  },
+];
+
+describe("applyColorAction 失效语法提示", () => {
+  it.each(noticesCases)(
+    "$name",
+    ({
+      doc,
+      selection,
+      action,
+      expectedDoc,
+      expectedText,
+      replaceFrom,
+      replaceTo,
+      notices,
+    }) => {
+      expect(applyColorAction(doc, selection, action)).toEqual({
+        doc: expectedDoc,
+        replace: { from: replaceFrom, to: replaceTo, text: expectedText },
+        selection: { from: replaceFrom, to: replaceFrom + expectedText.length },
+        notices,
+      });
+    },
+  );
+});
+
+const LEGACY_FG_RED = '<span style="color:red">';
+const LEGACY_BOTH = '<span style="color:red;background-color:yellow">';
+const LEGACY_FONT_RED = '<font color="red">';
+
+const legacyCases: StructureCase[] = [
+  {
+    name: "旧式 span 文字色改色时替换旧标记而不是嵌套",
+    doc: `${LEGACY_FG_RED}文字</span>`,
+    selection: innerSelection(`${LEGACY_FG_RED}文字</span>`, "文字"),
+    action: { kind: "set", target: "text", color: "blue" },
+    expectedDoc: `${FG_BLUE_PLAIN}文字</span>`,
+    expectedText: `${FG_BLUE_PLAIN}文字</span>`,
+    replaceFrom: 0,
+    replaceTo: `${LEGACY_FG_RED}文字</span>`.length,
+  },
+  {
+    name: "旧式 span 文字色上叠加背景色时保留原文字色",
+    doc: `${LEGACY_FG_RED}文字</span>`,
+    selection: innerSelection(`${LEGACY_FG_RED}文字</span>`, "文字"),
+    action: { kind: "set", target: "background", color: "yellow" },
+    expectedDoc: `<span class="ct-bg-yellow" style="color:red;background-color:#fff3bf">文字</span>`,
+    expectedText: `<span class="ct-bg-yellow" style="color:red;background-color:#fff3bf">文字</span>`,
+    replaceFrom: 0,
+    replaceTo: `${LEGACY_FG_RED}文字</span>`.length,
+  },
+  {
+    name: "旧式 span 双属性上更换文字色时保留旧背景色",
+    doc: `${LEGACY_BOTH}文字</span>`,
+    selection: innerSelection(`${LEGACY_BOTH}文字</span>`, "文字"),
+    action: { kind: "set", target: "text", color: "blue" },
+    expectedDoc: `<span class="ct-fg-blue" style="color:#1971c2;background-color:yellow">文字</span>`,
+    expectedText: `<span class="ct-fg-blue" style="color:#1971c2;background-color:yellow">文字</span>`,
+    replaceFrom: 0,
+    replaceTo: `${LEGACY_BOTH}文字</span>`.length,
+  },
+  {
+    name: "旧式 span 双属性上更换背景色时保留旧文字色",
+    doc: `${LEGACY_BOTH}文字</span>`,
+    selection: innerSelection(`${LEGACY_BOTH}文字</span>`, "文字"),
+    action: { kind: "set", target: "background", color: "green" },
+    expectedDoc: `<span class="ct-bg-green" style="color:red;background-color:#d3f9d8">文字</span>`,
+    expectedText: `<span class="ct-bg-green" style="color:red;background-color:#d3f9d8">文字</span>`,
+    replaceFrom: 0,
+    replaceTo: `${LEGACY_BOTH}文字</span>`.length,
+  },
+  {
+    name: "清除旧式 span 的文字色时移除整个旧标记",
+    doc: `${LEGACY_FG_RED}文字</span>`,
+    selection: innerSelection(`${LEGACY_FG_RED}文字</span>`, "文字"),
+    action: { kind: "clear", target: "text" },
+    expectedDoc: "文字",
+    expectedText: "文字",
+    replaceFrom: 0,
+    replaceTo: `${LEGACY_FG_RED}文字</span>`.length,
+  },
+  {
+    name: "清除旧式 span 的文字色时保留背景色",
+    doc: `${LEGACY_BOTH}文字</span>`,
+    selection: innerSelection(`${LEGACY_BOTH}文字</span>`, "文字"),
+    action: { kind: "clear", target: "text" },
+    expectedDoc: `<span style="background-color:yellow">文字</span>`,
+    expectedText: `<span style="background-color:yellow">文字</span>`,
+    replaceFrom: 0,
+    replaceTo: `${LEGACY_BOTH}文字</span>`.length,
+  },
+  {
+    name: "清除旧式 span 的背景色时保留文字色",
+    doc: `${LEGACY_BOTH}文字</span>`,
+    selection: innerSelection(`${LEGACY_BOTH}文字</span>`, "文字"),
+    action: { kind: "clear", target: "background" },
+    expectedDoc: `<span style="color:red">文字</span>`,
+    expectedText: `<span style="color:red">文字</span>`,
+    replaceFrom: 0,
+    replaceTo: `${LEGACY_BOTH}文字</span>`.length,
+  },
+  {
+    name: "旧式 font 标记改色时转换为标准 span",
+    doc: `${LEGACY_FONT_RED}文字</font>`,
+    selection: innerSelection(`${LEGACY_FONT_RED}文字</font>`, "文字"),
+    action: { kind: "set", target: "text", color: "blue" },
+    expectedDoc: `${FG_BLUE_PLAIN}文字</span>`,
+    expectedText: `${FG_BLUE_PLAIN}文字</span>`,
+    replaceFrom: 0,
+    replaceTo: `${LEGACY_FONT_RED}文字</font>`.length,
+  },
+  {
+    name: "清除旧式 font 标记的文字色时移除整个标记",
+    doc: `${LEGACY_FONT_RED}文字</font>`,
+    selection: innerSelection(`${LEGACY_FONT_RED}文字</font>`, "文字"),
+    action: { kind: "clear", target: "text" },
+    expectedDoc: "文字",
+    expectedText: "文字",
+    replaceFrom: 0,
+    replaceTo: `${LEGACY_FONT_RED}文字</font>`.length,
+  },
+  {
+    name: "旧标记的其他属性在改色后保留",
+    doc: `<span style="color:red;font-weight:bold">文字</span>`,
+    selection: innerSelection(`<span style="color:red;font-weight:bold">文字</span>`, "文字"),
+    action: { kind: "set", target: "text", color: "blue" },
+    expectedDoc: `<span class="ct-fg-blue" style="color:#1971c2;font-weight:bold">文字</span>`,
+    expectedText: `<span class="ct-fg-blue" style="color:#1971c2;font-weight:bold">文字</span>`,
+    replaceFrom: 0,
+    replaceTo: `<span style="color:red;font-weight:bold">文字</span>`.length,
+  },
+  {
+    name: "旧式 font 的其他属性在改色后保留",
+    doc: `<font color="red" size="3">文字</font>`,
+    selection: innerSelection(`<font color="red" size="3">文字</font>`, "文字"),
+    action: { kind: "set", target: "text", color: "blue" },
+    expectedDoc: `<span class="ct-fg-blue" size="3" style="color:#1971c2">文字</span>`,
+    expectedText: `<span class="ct-fg-blue" size="3" style="color:#1971c2">文字</span>`,
+    replaceFrom: 0,
+    replaceTo: `<font color="red" size="3">文字</font>`.length,
+  },
+  {
+    name: "旧式 span 内部的局部编辑同样拆分为三段",
+    doc: `${LEGACY_FG_RED}前半后半</span>`,
+    selection: innerSelection(`${LEGACY_FG_RED}前半后半</span>`, "半后"),
+    action: { kind: "set", target: "background", color: "yellow" },
+    expectedDoc: `<span style="color:red">前</span><span class="ct-bg-yellow" style="color:red;background-color:#fff3bf">半后</span><span style="color:red">半</span>`,
+    expectedText: `<span style="color:red">前</span><span class="ct-bg-yellow" style="color:red;background-color:#fff3bf">半后</span><span style="color:red">半</span>`,
+    replaceFrom: 0,
+    replaceTo: `${LEGACY_FG_RED}前半后半</span>`.length,
+  },
+];
+
+describe("applyColorAction 旧标记兼容", () => {
+  it.each(legacyCases)(
+    "$name",
+    ({ doc, selection, action, expectedDoc, expectedText, replaceFrom, replaceTo }) => {
+      expect(applyColorAction(doc, selection, action)).toEqual({
+        doc: expectedDoc,
+        replace: { from: replaceFrom, to: replaceTo, text: expectedText },
+        selection: { from: replaceFrom, to: replaceFrom + expectedText.length },
+        notices: [],
+      });
+    },
+  );
+});
+
+describe("不可编辑区域排除", () => {
+  it.each(exclusionCases)("$name", ({ doc, selection, colorable }) => {
+    expect(isSelectionColorable(doc, selection)).toBe(colorable);
+    const result = applyColorAction(doc, selection, {
+      kind: "set",
+      target: "text",
+      color: "red",
+    });
+    if (colorable) {
+      expect(result).not.toBeNull();
+    } else {
+      expect(result).toBeNull();
+    }
+  });
+
+  it("在代码块内清除颜色也不执行任何操作", () => {
+    const doc = `${FENCED_CODE_DOC}`;
+    expect(
+      applyColorAction(doc, textSelection(doc, "代码内容"), {
+        kind: "clear",
+        target: "text",
+      }),
+    ).toBeNull();
   });
 });

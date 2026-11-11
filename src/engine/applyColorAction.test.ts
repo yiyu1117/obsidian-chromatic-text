@@ -188,6 +188,20 @@ const cases: ApplyCase[] = [
     action: { kind: "set", target: "text", color: "red" },
     expected: null,
   },
+  {
+    name: "无效的自定义色值不执行任何操作",
+    doc: "普通文字",
+    selection: { from: 0, to: 4 },
+    action: { kind: "set", target: "text", color: { hex: "red" } },
+    expected: null,
+  },
+  {
+    name: "位数不足的自定义色值不执行任何操作",
+    doc: "普通文字",
+    selection: { from: 0, to: 4 },
+    action: { kind: "set", target: "background", color: { hex: "#12345" } },
+    expected: null,
+  },
 ];
 
 const FG_RED_PLAIN = '<span class="ct-fg-red" style="color:#d32f2f">';
@@ -197,6 +211,11 @@ const BOTH_RED_YELLOW = '<span class="ct-fg-red ct-bg-yellow" style="color:#d32f
 const BOTH_BLUE_YELLOW = '<span class="ct-fg-blue ct-bg-yellow" style="color:#1971c2;background-color:#fff3bf">';
 const BOTH_RED_YELLOW_FROM_BG = BOTH_RED_YELLOW;
 const BOTH_RED_GREEN = '<span class="ct-fg-red ct-bg-green" style="color:#d32f2f;background-color:#d3f9d8">';
+const FG_CUSTOM = '<span class="ct-fg-custom" style="color:#123456">';
+const BG_CUSTOM = '<span class="ct-bg-custom" style="background-color:#abcdef">';
+const BOTH_CUSTOM_YELLOW = '<span class="ct-fg-custom ct-bg-yellow" style="color:#123456;background-color:#fff3bf">';
+const BOTH_RED_CUSTOM = '<span class="ct-fg-red ct-bg-custom" style="color:#d32f2f;background-color:#abcdef">';
+const BOTH_CUSTOM_CUSTOM = '<span class="ct-fg-custom ct-bg-custom" style="color:#112233;background-color:#abcdef">';
 
 interface MergeCase {
   name: string;
@@ -290,6 +309,56 @@ const mergeCases: MergeCase[] = [
     replaceFrom: 0,
     replaceTo: `${BOTH_RED_YELLOW}文字</span>`.length,
   },
+  {
+    name: "自定义文字色上叠加预设背景色，合并为一个 span",
+    doc: `${FG_CUSTOM}文字</span>`,
+    selection: innerSelection(`${FG_CUSTOM}文字</span>`, "文字"),
+    action: { kind: "set", target: "background", color: "yellow" },
+    expectedDoc: `${BOTH_CUSTOM_YELLOW}文字</span>`,
+    expectedText: `${BOTH_CUSTOM_YELLOW}文字</span>`,
+    replaceFrom: 0,
+    replaceTo: `${FG_CUSTOM}文字</span>`.length,
+  },
+  {
+    name: "自定义背景色上叠加预设文字色，合并为一个 span",
+    doc: `${BG_CUSTOM}文字</span>`,
+    selection: innerSelection(`${BG_CUSTOM}文字</span>`, "文字"),
+    action: { kind: "set", target: "text", color: "red" },
+    expectedDoc: `${BOTH_RED_CUSTOM}文字</span>`,
+    expectedText: `${BOTH_RED_CUSTOM}文字</span>`,
+    replaceFrom: 0,
+    replaceTo: `${BG_CUSTOM}文字</span>`.length,
+  },
+  {
+    name: "预设文字色改为自定义文字色，替换而非嵌套",
+    doc: `${FG_RED_PLAIN}文字</span>`,
+    selection: innerSelection(`${FG_RED_PLAIN}文字</span>`, "文字"),
+    action: { kind: "set", target: "text", color: { hex: "#123456" } },
+    expectedDoc: `${FG_CUSTOM}文字</span>`,
+    expectedText: `${FG_CUSTOM}文字</span>`,
+    replaceFrom: 0,
+    replaceTo: `${FG_RED_PLAIN}文字</span>`.length,
+  },
+  {
+    name: "自定义文字色改为预设文字色，替换而非嵌套",
+    doc: `${FG_CUSTOM}文字</span>`,
+    selection: innerSelection(`${FG_CUSTOM}文字</span>`, "文字"),
+    action: { kind: "set", target: "text", color: "blue" },
+    expectedDoc: `${FG_RED_BLUE}文字</span>`,
+    expectedText: `${FG_RED_BLUE}文字</span>`,
+    replaceFrom: 0,
+    replaceTo: `${FG_CUSTOM}文字</span>`.length,
+  },
+  {
+    name: "文字色与背景色均为自定义时，合并为一个 span",
+    doc: `${BG_CUSTOM}文字</span>`,
+    selection: innerSelection(`${BG_CUSTOM}文字</span>`, "文字"),
+    action: { kind: "set", target: "text", color: { hex: "#112233" } },
+    expectedDoc: `${BOTH_CUSTOM_CUSTOM}文字</span>`,
+    expectedText: `${BOTH_CUSTOM_CUSTOM}文字</span>`,
+    replaceFrom: 0,
+    replaceTo: `${BG_CUSTOM}文字</span>`.length,
+  },
 ];
 
 const mergeRejectedCases: ApplyCase[] = [
@@ -360,6 +429,26 @@ const clearCases: MergeCase[] = [
     replaceFrom: 1,
     replaceTo: 1 + `${BOTH_RED_YELLOW}文字</span>`.length,
   },
+  {
+    name: "自定义文字色与预设背景色同时存在时清除文字色，保留背景色",
+    doc: `${BOTH_CUSTOM_YELLOW}文字</span>`,
+    selection: innerSelection(`${BOTH_CUSTOM_YELLOW}文字</span>`, "文字"),
+    action: { kind: "clear", target: "text" },
+    expectedDoc: `${BG_YELLOW_PLAIN}文字</span>`,
+    expectedText: `${BG_YELLOW_PLAIN}文字</span>`,
+    replaceFrom: 0,
+    replaceTo: `${BOTH_CUSTOM_YELLOW}文字</span>`.length,
+  },
+  {
+    name: "自定义背景色与预设文字色同时存在时清除背景色，保留文字色",
+    doc: `${BOTH_RED_CUSTOM}文字</span>`,
+    selection: innerSelection(`${BOTH_RED_CUSTOM}文字</span>`, "文字"),
+    action: { kind: "clear", target: "background" },
+    expectedDoc: `${FG_RED_PLAIN}文字</span>`,
+    expectedText: `${FG_RED_PLAIN}文字</span>`,
+    replaceFrom: 0,
+    replaceTo: `${BOTH_RED_CUSTOM}文字</span>`.length,
+  },
 ];
 
 const clearRejectedCases: ApplyCase[] = [
@@ -393,8 +482,36 @@ const clearRejectedCases: ApplyCase[] = [
   },
 ];
 
+const customSetCases: SetPresetCase[] = [
+  {
+    name: "自定义文字色：hex",
+    doc: "文字",
+    selection: { from: 0, to: 2 },
+    action: { kind: "set", target: "text", color: { hex: "#123456" } },
+    markup: '<span class="ct-fg-custom" style="color:#123456">文字</span>',
+  },
+  {
+    name: "自定义背景色：hex",
+    doc: "文字",
+    selection: { from: 0, to: 2 },
+    action: { kind: "set", target: "background", color: { hex: "#abcdef" } },
+    markup: '<span class="ct-bg-custom" style="background-color:#abcdef">文字</span>',
+  },
+];
+
 describe("applyColorAction 预设色", () => {
   it.each(setPresetCases)("$name", ({ doc, selection, action, markup }) => {
+    expect(applyColorAction(doc, selection, action)).toEqual({
+      doc: doc.slice(0, selection.from) + markup + doc.slice(selection.to),
+      replace: { from: selection.from, to: selection.to, text: markup },
+      selection: { from: selection.from, to: selection.from + markup.length },
+      notices: [],
+    });
+  });
+});
+
+describe("applyColorAction 自定义色", () => {
+  it.each(customSetCases)("$name", ({ doc, selection, action, markup }) => {
     expect(applyColorAction(doc, selection, action)).toEqual({
       doc: doc.slice(0, selection.from) + markup + doc.slice(selection.to),
       replace: { from: selection.from, to: selection.to, text: markup },

@@ -21,7 +21,7 @@ const NOTICE_MESSAGES: Record<NoticeKind, string> = {
 };
 
 export default class ChromaticTextPlugin extends Plugin {
-  // 启动时特性检测的结果；手工验收时可在控制台置为 false 模拟旧版 Obsidian。
+  // 启动时特性检测的结果；保留为公开字段，便于手工验收时在控制台置为 false 模拟旧版 Obsidian。
   submenuSupported = false;
 
   onload(): void {
@@ -61,46 +61,39 @@ export default class ChromaticTextPlugin extends Plugin {
   }
 
   private registerCommands(): void {
-    for (const preset of PRESET_COLORS) {
-      this.addCommand({
-        id: `set-text-${preset.name}`,
-        name: `文字颜色：${preset.label}`,
-        editorCheckCallback: (checking, editor) =>
-          this.commandCheck(checking, editor, {
-            kind: "set",
-            target: "text",
-            color: preset.name,
-          }),
-      });
+    const presetTargets = [
+      { target: "text" as const, idPrefix: "set-text", label: "文字颜色" },
+      { target: "background" as const, idPrefix: "set-background", label: "背景颜色" },
+    ];
 
-      this.addCommand({
-        id: `set-background-${preset.name}`,
-        name: `背景颜色：${preset.label}`,
-        editorCheckCallback: (checking, editor) =>
-          this.commandCheck(checking, editor, {
-            kind: "set",
-            target: "background",
-            color: preset.name,
-          }),
-      });
+    for (const { target, idPrefix, label } of presetTargets) {
+      for (const preset of PRESET_COLORS) {
+        this.addCommand({
+          id: `${idPrefix}-${preset.name}`,
+          name: `${label}：${preset.label}`,
+          editorCheckCallback: (checking, editor) =>
+            this.commandCheck(checking, editor, {
+              kind: "set",
+              target,
+              color: preset.name,
+            }),
+        });
+      }
     }
 
-    this.addCommand({
-      id: "clear-text",
-      name: "清除文字颜色",
-      editorCheckCallback: (checking, editor) =>
-        this.commandCheck(checking, editor, { kind: "clear", target: "text" }),
-    });
+    const clearCommands = [
+      { id: "clear-text", name: "清除文字颜色", target: "text" as const },
+      { id: "clear-background", name: "清除背景颜色", target: "background" as const },
+    ];
 
-    this.addCommand({
-      id: "clear-background",
-      name: "清除背景颜色",
-      editorCheckCallback: (checking, editor) =>
-        this.commandCheck(checking, editor, {
-          kind: "clear",
-          target: "background",
-        }),
-    });
+    for (const { id, name, target } of clearCommands) {
+      this.addCommand({
+        id,
+        name,
+        editorCheckCallback: (checking, editor) =>
+          this.commandCheck(checking, editor, { kind: "clear", target }),
+      });
+    }
 
     this.addCommand({
       id: "open-panel",
@@ -121,6 +114,8 @@ export default class ChromaticTextPlugin extends Plugin {
     });
   }
 
+  // editorCheckCallback 会在判断可用性与真正执行时各调用一次；选区可能在两次调用之间变化，
+  // 因此不跨调用缓存结果，执行时重新读取选区并重新计算。
   private commandCheck(
     checking: boolean,
     editor: Editor,
@@ -159,6 +154,11 @@ export default class ChromaticTextPlugin extends Plugin {
       return false;
     }
 
+    // 先提示、后修改文本：用户在颜色写入文档前就能看到失效语法提醒。
+    for (const kind of new Set(result.notices)) {
+      new Notice(NOTICE_MESSAGES[kind]);
+    }
+
     editor.replaceRange(
       result.replace.text,
       editor.offsetToPos(result.replace.from),
@@ -168,10 +168,6 @@ export default class ChromaticTextPlugin extends Plugin {
       editor.offsetToPos(result.selection.from),
       editor.offsetToPos(result.selection.to),
     );
-
-    for (const kind of new Set(result.notices)) {
-      new Notice(NOTICE_MESSAGES[kind]);
-    }
 
     return true;
   }

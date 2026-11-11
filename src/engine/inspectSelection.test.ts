@@ -14,7 +14,6 @@ const BOTH_CUSTOM_YELLOW =
 
 const NONE = { kind: "none" };
 const UNKNOWN = { kind: "unknown" };
-const MIXED = { kind: "mixed" };
 
 interface InspectCase {
   name: string;
@@ -91,10 +90,10 @@ const cases: InspectCase[] = [
     background: { kind: "preset", name: "yellow" },
   },
   {
-    name: "选区同时覆盖彩色文字与普通文字：文字色为混合",
+    name: "选区同时覆盖彩色文字与普通文字：混合状态返回未知",
     doc: `普通${FG_RED}文字</span>`,
     selection: selectAll(`普通${FG_RED}文字</span>`),
-    text: MIXED,
+    text: UNKNOWN,
     background: NONE,
   },
   {
@@ -105,18 +104,18 @@ const cases: InspectCase[] = [
     background: NONE,
   },
   {
-    name: "选区跨越两个不同颜色的标签：文字色为混合",
+    name: "选区跨越两个不同颜色的标签：混合状态返回未知",
     doc: `${FG_RED}甲</span>${FG_BLUE}乙</span>`,
     selection: selectAll(`${FG_RED}甲</span>${FG_BLUE}乙</span>`),
-    text: MIXED,
+    text: UNKNOWN,
     background: NONE,
   },
   {
-    name: "选区同时覆盖背景色与普通文字：背景色为混合",
+    name: "选区同时覆盖背景色与普通文字：混合状态返回未知",
     doc: `${BG_YELLOW}甲</span>乙`,
     selection: selectAll(`${BG_YELLOW}甲</span>乙`),
     text: NONE,
-    background: MIXED,
+    background: UNKNOWN,
   },
   {
     name: "标签之外的普通文字不受其他标签影响",
@@ -144,6 +143,61 @@ const cases: InspectCase[] = [
     doc: '<span class="ct-fg-custom" style="color:red">文字</span>',
     selection: select('<span class="ct-fg-custom" style="color:red">文字</span>', "文字"),
     text: UNKNOWN,
+    background: NONE,
+  },
+  {
+    name: "旧式 span 的十六进制文字色识别为自定义色",
+    doc: '<span style="color:#ff0000">文字</span>',
+    selection: select('<span style="color:#ff0000">文字</span>', "文字"),
+    text: { kind: "custom", hex: "#ff0000" },
+    background: NONE,
+  },
+  {
+    name: "旧式 span 的命名文字色识别为 legacy",
+    doc: '<span style="color:red">文字</span>',
+    selection: select('<span style="color:red">文字</span>', "文字"),
+    text: { kind: "legacy", raw: "red" },
+    background: NONE,
+  },
+  {
+    name: "旧式 span 的命名背景色识别为 legacy",
+    doc: '<span style="background-color:yellow">文字</span>',
+    selection: select('<span style="background-color:yellow">文字</span>', "文字"),
+    text: NONE,
+    background: { kind: "legacy", raw: "yellow" },
+  },
+  {
+    name: "旧式 font 标记的文字色识别为 legacy",
+    doc: '<font color="red">文字</font>',
+    selection: select('<font color="red">文字</font>', "文字"),
+    text: { kind: "legacy", raw: "red" },
+    background: NONE,
+  },
+  {
+    name: "引擎输出但带额外 class 与属性的 span 仍可识别",
+    doc: '<span class="note ct-fg-red" data-id="1" style="font-weight:bold;color:#d32f2f">文字</span>',
+    selection: select(
+      '<span class="note ct-fg-red" data-id="1" style="font-weight:bold;color:#d32f2f">文字</span>',
+      "文字",
+    ),
+    text: { kind: "preset", name: "red" },
+    background: NONE,
+  },
+  {
+    name: "属性顺序不同且带额外样式时仍可识别预设色",
+    doc: '<span data-id="1" style="color:#1971c2;font-weight:bold" class="ct-fg-blue">文字</span>',
+    selection: select(
+      '<span data-id="1" style="color:#1971c2;font-weight:bold" class="ct-fg-blue">文字</span>',
+      "文字",
+    ),
+    text: { kind: "preset", name: "blue" },
+    background: NONE,
+  },
+  {
+    name: "单引号属性的旧式 span 也能识别",
+    doc: "<span style='color:red'>文字</span>",
+    selection: select("<span style='color:red'>文字</span>", "文字"),
+    text: { kind: "legacy", raw: "red" },
     background: NONE,
   },
 ];

@@ -188,6 +188,13 @@ const cases: ApplyCase[] = [
     action: { kind: "set", target: "text", color: "red" },
     expected: null,
   },
+  {
+    name: "空文档不执行任何操作",
+    doc: "",
+    selection: { from: 0, to: 0 },
+    action: { kind: "set", target: "text", color: "red" },
+    expected: null,
+  },
 ];
 
 const FG_RED_PLAIN = '<span class="ct-fg-red" style="color:#d32f2f">';

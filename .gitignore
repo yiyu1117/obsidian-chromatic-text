@@ -5,3 +5,6 @@ data.json
 coverage/
 .worktrees/
 .DS_Store
+
+# Obsidian test vault config
+manual-test-notes/.obsidian/

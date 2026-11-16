@@ -536,6 +536,26 @@ describe("applyColorAction 合并与替换", () => {
 
 });
 
+describe("applyColorAction 同色操作", () => {
+  it("不重写已有 span 的属性顺序", () => {
+    const doc =
+      '<span class="note ct-fg-red" data-id="1" style="font-weight:bold;color:#d32f2f">文字</span>';
+    expect(
+      applyColorAction(doc, innerSelection(doc, "文字"), {
+        kind: "set",
+        target: "text",
+        color: "red",
+      }),
+    ).toEqual({
+      doc,
+      replace: { from: 0, to: doc.length, text: doc },
+      selection: { from: 0, to: doc.length },
+      notices: [],
+      changed: false,
+    });
+  });
+});
+
 describe("applyColorAction 清除", () => {
   it.each(clearCases)(
     "$name",

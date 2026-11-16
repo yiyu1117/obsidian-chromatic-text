@@ -1,27 +1,28 @@
 import { normalizeHex } from "../hex";
+import {
+  isNativeHighlightColor,
+  nativeEmojiFor,
+  nativeFallbackPreset,
+  type NativeHighlightColor,
+} from "../nativeHighlight";
 import { PRESET_PALETTE, isPresetColor } from "../palette";
+import { analyzeDocument, rangeOverlaps } from "./analysis";
 import { computeEmphasisActions } from "./emphasis";
+import { computeNotices, selectionIsExcluded } from "./exclusions";
 import {
-  buildExclusions,
-  computeNotices,
-  selectionIsExcluded,
-  type Exclusions,
-} from "./exclusions";
-import {
-  buildInsideManagedMask,
-  buildMarkupMask,
   colorKey,
   extrasKey,
-  scanColorSpans,
-  type ManagedSpan,
+  markMask,
   type SpanExtras,
   type StoredColor,
 } from "./spanScanner";
-import { buildStructure, type DocumentStructure } from "./structure";
 import type {
   ColorAction,
+  ColorActionOptions,
   ColorActionResult,
+  ColorValue,
   EditorSelection,
+  NativeColor,
 } from "./types";
 
 function escapeHtml(text: string): string {
@@ -77,24 +78,122 @@ function buildOpenTag(
   return parts.length > 0 ? `<span ${parts.join(" ")}>` : "";
 }
 
-interface DocumentAnalysis {
-  spans: ManagedSpan[];
-  structure: DocumentStructure;
-  exclusions: Exclusions;
-  insideManagedMask: Uint8Array;
-  markupMask: Uint8Array;
+type BackgroundStorage =
+  | { form: "span"; color: StoredColor }
+  | { form: "native"; name: NativeHighlightColor; marker: string };
+
+type BackgroundIntent =
+  | { kind: "native"; name: NativeHighlightColor }
+  | { kind: "span"; color: StoredColor };
+
+type OutputMode = "none" | "span" | "native";
+
+function isNativeColorValue(value: ColorValue): value is NativeColor {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { kind?: unknown }).kind === "native"
+  );
 }
 
-function analyzeDocument(doc: string): DocumentAnalysis {
-  const spans = scanColorSpans(doc);
-  const insideManagedMask = buildInsideManagedMask(doc, spans);
-  return {
-    spans,
-    structure: buildStructure(doc),
-    exclusions: buildExclusions(doc, insideManagedMask),
-    insideManagedMask,
-    markupMask: buildMarkupMask(doc, spans),
-  };
+function hasExtras(extras: SpanExtras | undefined): boolean {
+  return (
+    extras !== undefined &&
+    (extras.classes.length > 0 || extras.attrs.length > 0 || extras.styles.length > 0)
+  );
+}
+
+function storedColorSemanticKey(color: StoredColor): string {
+  if (color.kind === "preset") {
+    return `name:${color.name}`;
+  }
+  if (color.kind === "custom") {
+    return `custom:${color.hex}`;
+  }
+  return `legacy:${color.raw}`;
+}
+
+function backgroundSemanticKey(bg: BackgroundStorage): string {
+  if (bg.form === "native") {
+    return `name:${bg.name}`;
+  }
+  return storedColorSemanticKey(bg.color);
+}
+
+function spanColorOf(bg: BackgroundStorage | undefined): StoredColor | undefined {
+  if (bg === undefined) {
+    return undefined;
+  }
+  if (bg.form === "native") {
+    return { kind: "preset", name: nativeFallbackPreset(bg.name) };
+  }
+  return bg.color;
+}
+
+function backgroundStorageKey(bg: BackgroundStorage | undefined): string {
+  if (bg === undefined) {
+    return "";
+  }
+  if (bg.form === "native") {
+    return `native|${bg.name}|${bg.marker}`;
+  }
+  return `span|${colorKey(bg.color)}`;
+}
+
+function backgroundIntentFor(
+  nativeName: NativeHighlightColor | undefined,
+  setColor: StoredColor | undefined,
+  nativeHighlights: boolean,
+): BackgroundIntent | null {
+  if (nativeName !== undefined) {
+    return { kind: "native", name: nativeName };
+  }
+  if (setColor === undefined) {
+    return null;
+  }
+  if (
+    setColor.kind === "preset" &&
+    isNativeHighlightColor(setColor.name) &&
+    nativeHighlights
+  ) {
+    return { kind: "native", name: setColor.name };
+  }
+  return { kind: "span", color: setColor };
+}
+
+function applyBackgroundIntent(
+  current: BackgroundStorage | undefined,
+  intent: BackgroundIntent,
+  fg: StoredColor | undefined,
+  extras: SpanExtras | undefined,
+  nativeHighlights: boolean,
+): BackgroundStorage {
+  const requestedKey =
+    intent.kind === "native"
+      ? `name:${intent.name}`
+      : storedColorSemanticKey(intent.color);
+
+  // 同一语义色保留原有存储形式：span 不被迁移为原生，原生标记也不被无意义改写。
+  if (current !== undefined && backgroundSemanticKey(current) === requestedKey) {
+    return current;
+  }
+
+  if (intent.kind === "native") {
+    const supported = intent.name === "default" || nativeHighlights;
+    if (supported && fg === undefined && !hasExtras(extras)) {
+      return {
+        form: "native",
+        name: intent.name,
+        marker: nativeEmojiFor(intent.name),
+      };
+    }
+    return {
+      form: "span",
+      color: { kind: "preset", name: nativeFallbackPreset(intent.name) },
+    };
+  }
+
+  return { form: "span", color: intent.color };
 }
 
 function isSelectionValid(doc: string, selection: EditorSelection): boolean {
@@ -119,11 +218,14 @@ export function isSelectionColorable(doc: string, selection: EditorSelection): b
 
   const blockedBySpan = analysis.spans.some(
     (span) =>
-      span.openStart < selection.to &&
-      span.closeEnd > selection.from &&
+      rangeOverlaps(span, selection.from, selection.to) &&
       (span.unmanageable || span.inner.includes("<span")),
   );
-  if (blockedBySpan) {
+  const blockedByNative = analysis.natives.some(
+    (native) =>
+      rangeOverlaps(native, selection.from, selection.to) && native.unmanageable,
+  );
+  if (blockedBySpan || blockedByNative) {
     return false;
   }
 
@@ -140,18 +242,143 @@ export function isSelectionColorable(doc: string, selection: EditorSelection): b
   return false;
 }
 
+interface NativeRunState {
+  key: string;
+  from: number;
+  to: number;
+  overridden: boolean;
+}
+
+/**
+ * 相邻的两个原生高亮会生成 `====`，Obsidian 对连续等号的分隔符解析不可靠。
+ * 当一段原生背景紧邻另一段原生背景（包括替换范围边界外已有的原生高亮）时，
+ * 把后一段降级为 span 背景，保证输出始终是合法的独立高亮。
+ */
+function computeNativeAdjacencyOverrides(
+  doc: string,
+  replaceFrom: number,
+  replaceTo: number,
+  markupMask: Uint8Array,
+  protectedMask: Uint8Array,
+  baseModeAt: (position: number) => OutputMode,
+  nativeKeyAt: (position: number) => string,
+  startsAfterNativeClose: boolean,
+  endsBeforeNativeOpen: boolean,
+): Uint8Array {
+  const overrides = new Uint8Array(doc.length);
+  let current: NativeRunState | null = null;
+  let previousNativeKey: string | null = null;
+  let emittedAny = false;
+  let emittedAfterLastNative = true;
+
+  const endCurrent = (): NativeRunState | null => {
+    if (current === null) {
+      return null;
+    }
+    const finished = current;
+    if (finished.overridden) {
+      markMask(overrides, finished.from, finished.to);
+      previousNativeKey = null;
+    } else {
+      previousNativeKey = finished.key;
+    }
+    current = null;
+    return finished;
+  };
+
+  const emitNonNative = (): void => {
+    endCurrent();
+    previousNativeKey = null;
+    emittedAny = true;
+    emittedAfterLastNative = true;
+  };
+
+  for (let position = replaceFrom; position < replaceTo; position++) {
+    if (markupMask[position] === 1) {
+      continue;
+    }
+    if (protectedMask[position] === 1) {
+      emitNonNative();
+      continue;
+    }
+
+    const char = doc.charAt(position);
+    if (char === "\n" || char === "\r") {
+      emitNonNative();
+      continue;
+    }
+
+    const mode = baseModeAt(position);
+    if (mode !== "native") {
+      emitNonNative();
+      continue;
+    }
+
+    const key = nativeKeyAt(position);
+    if (current !== null && current.key === key) {
+      current.to = position + 1;
+      emittedAny = true;
+      emittedAfterLastNative = false;
+      continue;
+    }
+
+    if (current !== null) {
+      endCurrent();
+    }
+
+    const boundaryOverride: boolean = !emittedAny && startsAfterNativeClose;
+    const adjacentOverride: boolean =
+      previousNativeKey !== null && previousNativeKey !== key;
+
+    current = {
+      key,
+      from: position,
+      to: position + 1,
+      overridden: boundaryOverride || adjacentOverride,
+    };
+    previousNativeKey = null;
+    emittedAny = true;
+    emittedAfterLastNative = false;
+  }
+
+  const finalRun = endCurrent();
+
+  if (
+    endsBeforeNativeOpen &&
+    !emittedAfterLastNative &&
+    finalRun !== null &&
+    !finalRun.overridden
+  ) {
+    markMask(overrides, finalRun.from, finalRun.to);
+  }
+
+  return overrides;
+}
+
 export function applyColorAction(
   doc: string,
   selection: EditorSelection,
   action: ColorAction,
+  options: ColorActionOptions = {},
 ): ColorActionResult | null {
   if (!isSelectionValid(doc, selection)) {
     return null;
   }
 
+  const nativeHighlights = options.nativeHighlights === true;
+
   let setColor: StoredColor | undefined;
+  let nativeIntent: NativeHighlightColor | undefined;
   if (action.kind === "set") {
-    if (typeof action.color === "string") {
+    if (isNativeColorValue(action.color)) {
+      if (action.target !== "background") {
+        return null;
+      }
+      if (!isNativeHighlightColor(action.color.name)) {
+        return null;
+      }
+      nativeIntent = action.color.name;
+    } else if (typeof action.color === "string") {
       if (!isPresetColor(action.color)) {
         return null;
       }
@@ -166,7 +393,15 @@ export function applyColorAction(
   }
 
   const analysis = analyzeDocument(doc);
-  const { spans, structure, exclusions, insideManagedMask, markupMask } = analysis;
+  const {
+    spans,
+    natives,
+    structure,
+    exclusions,
+    insideManagedMask,
+    insideColoredMask,
+    markupMask,
+  } = analysis;
 
   if (selectionIsExcluded(selection, exclusions)) {
     return null;
@@ -174,29 +409,60 @@ export function applyColorAction(
 
   let replaceFrom = selection.from;
   let replaceTo = selection.to;
-  for (const span of spans) {
-    if (span.openStart < selection.to && span.closeEnd > selection.from) {
-      replaceFrom = Math.min(replaceFrom, span.openStart);
-      replaceTo = Math.max(replaceTo, span.closeEnd);
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const span of spans) {
+      if (rangeOverlaps(span, replaceFrom, replaceTo)) {
+        const nextFrom = Math.min(replaceFrom, span.openStart);
+        const nextTo = Math.max(replaceTo, span.closeEnd);
+        if (nextFrom !== replaceFrom || nextTo !== replaceTo) {
+          replaceFrom = nextFrom;
+          replaceTo = nextTo;
+          expanded = true;
+        }
+      }
+    }
+    for (const native of natives) {
+      if (rangeOverlaps(native, replaceFrom, replaceTo)) {
+        const nextFrom = Math.min(replaceFrom, native.openStart);
+        const nextTo = Math.max(replaceTo, native.closeEnd);
+        if (nextFrom !== replaceFrom || nextTo !== replaceTo) {
+          replaceFrom = nextFrom;
+          replaceTo = nextTo;
+          expanded = true;
+        }
+      }
     }
   }
 
-  const affected = spans.filter(
-    (span) => span.openStart < replaceTo && span.closeEnd > replaceFrom,
+  const affectedSpans = spans.filter((span) =>
+    rangeOverlaps(span, replaceFrom, replaceTo),
   );
-  if (affected.some((span) => span.unmanageable || span.inner.includes("<span"))) {
+  const affectedNatives = natives.filter((native) =>
+    rangeOverlaps(native, replaceFrom, replaceTo),
+  );
+  if (
+    affectedSpans.some((span) => span.unmanageable || span.inner.includes("<span")) ||
+    affectedNatives.some((native) => native.unmanageable)
+  ) {
     return null;
   }
 
   const fgAt = new Array<StoredColor | undefined>(doc.length).fill(undefined);
-  const bgAt = new Array<StoredColor | undefined>(doc.length).fill(undefined);
+  const bgAt = new Array<BackgroundStorage | undefined>(doc.length).fill(undefined);
   const extrasAt = new Array<SpanExtras | undefined>(doc.length).fill(undefined);
 
-  for (const span of affected) {
+  for (const span of affectedSpans) {
     for (let p = span.innerStart; p < span.innerEnd && p < doc.length; p++) {
       fgAt[p] = span.fg;
-      bgAt[p] = span.bg;
+      bgAt[p] = span.bg !== undefined ? { form: "span", color: span.bg } : undefined;
       extrasAt[p] = span.extras;
+    }
+  }
+  for (const native of affectedNatives) {
+    for (let p = native.innerStart; p < native.innerEnd && p < doc.length; p++) {
+      bgAt[p] = { form: "native", name: native.color, marker: native.marker };
     }
   }
 
@@ -239,35 +505,112 @@ export function applyColorAction(
     return null;
   }
 
+  const backgroundIntent =
+    action.kind === "set" && action.target === "background"
+      ? backgroundIntentFor(nativeIntent, setColor, nativeHighlights)
+      : null;
+
+  let changed = false;
   for (let p = replaceFrom; p < replaceTo; p++) {
     if (!isSelected(p) || !isColorable(p)) {
       continue;
     }
     if (action.kind === "set") {
       if (action.target === "text") {
-        fgAt[p] = setColor;
-      } else {
-        bgAt[p] = setColor;
+        if (setColor !== undefined && colorKey(fgAt[p]) !== colorKey(setColor)) {
+          fgAt[p] = setColor;
+          changed = true;
+        }
+      } else if (backgroundIntent !== null) {
+        const next = applyBackgroundIntent(
+          bgAt[p],
+          backgroundIntent,
+          fgAt[p],
+          extrasAt[p],
+          nativeHighlights,
+        );
+        if (backgroundStorageKey(next) !== backgroundStorageKey(bgAt[p])) {
+          bgAt[p] = next;
+          changed = true;
+        }
       }
     } else if (action.target === "text") {
-      fgAt[p] = undefined;
-    } else {
+      if (fgAt[p] !== undefined) {
+        fgAt[p] = undefined;
+        changed = true;
+      }
+    } else if (bgAt[p] !== undefined) {
       bgAt[p] = undefined;
+      changed = true;
     }
   }
 
+  if (!changed) {
+    const original = doc.slice(replaceFrom, replaceTo);
+    return {
+      doc,
+      replace: { from: replaceFrom, to: replaceTo, text: original },
+      selection: { from: replaceFrom, to: replaceFrom + original.length },
+      notices: [],
+      changed: false,
+    };
+  }
+
+  const baseOutputModeAt = (position: number): OutputMode => {
+    const fg = fgAt[position];
+    const bg = bgAt[position];
+    const extras = extrasAt[position];
+    if (fg === undefined && bg === undefined && !hasExtras(extras)) {
+      return "none";
+    }
+    if (
+      bg !== undefined &&
+      bg.form === "native" &&
+      fg === undefined &&
+      !hasExtras(extras) &&
+      (nativeHighlights || bg.name === "default")
+    ) {
+      return "native";
+    }
+    return "span";
+  };
+
+  const nativeKeyAt = (position: number): string => {
+    const bg = bgAt[position];
+    return bg?.form === "native" ? `native|${bg.name}|${bg.marker}` : "native||";
+  };
+
+  const modeOverrides = computeNativeAdjacencyOverrides(
+    doc,
+    replaceFrom,
+    replaceTo,
+    markupMask,
+    structure.protectedMask,
+    baseOutputModeAt,
+    nativeKeyAt,
+    natives.some((native) => native.closeEnd === replaceFrom),
+    natives.some((native) => native.openStart === replaceTo),
+  );
+
+  const outputModeAt = (position: number): OutputMode =>
+    modeOverrides[position] === 1 ? "span" : baseOutputModeAt(position);
+
+  const uniformKeyAt = (position: number): string =>
+    `${colorKey(fgAt[position])}|${colorKey(spanColorOf(bgAt[position]))}|${extrasKey(extrasAt[position])}|${outputModeAt(position)}`;
+
   const isUniformRange = (from: number, to: number): boolean => {
-    const key = `${colorKey(fgAt[from])}|${colorKey(bgAt[from])}|${extrasKey(extrasAt[from])}`;
+    const key = uniformKeyAt(from);
     for (let p = from; p < to; p++) {
       if (markupMask[p] === 1 || structure.protectedMask[p] === 1) {
         return false;
       }
-      if ((doc.charAt(p) === "\n" || doc.charAt(p) === "\r") && structure.joinableNewlineMask[p] !== 1) {
+      if (
+        (doc.charAt(p) === "\n" || doc.charAt(p) === "\r") &&
+        structure.joinableNewlineMask[p] !== 1
+      ) {
         return false;
       }
-      if (
-        `${colorKey(fgAt[p])}|${colorKey(bgAt[p])}|${extrasKey(extrasAt[p])}` !== key
-      ) {
+      if (uniformKeyAt(p) !== key) {
         return false;
       }
     }
@@ -282,37 +625,64 @@ export function applyColorAction(
       position < selection.to &&
       markupMask[position] === 0 &&
       structure.protectedMask[position] === 0 &&
-      (fgAt[position] !== undefined || bgAt[position] !== undefined),
+      (fgAt[position] !== undefined || bgAt[position] !== undefined) &&
+      outputModeAt(position) === "span",
     isUniformRange,
   );
 
   const parts: string[] = [];
-  let hasOpenSpan = false;
-  let openKey: string | undefined;
+  let openKey: string | null = null;
+  let openMode: "span" | "native" | null = null;
 
-  const closeSpan = (): void => {
-    if (hasOpenSpan) {
+  const closeContainer = (): void => {
+    if (openMode === "span") {
       parts.push("</span>");
-      hasOpenSpan = false;
+    } else if (openMode === "native") {
+      parts.push("==");
     }
-    openKey = undefined;
+    openKey = null;
+    openMode = null;
   };
 
-  const ensureSpan = (
-    fg: StoredColor | undefined,
-    bg: StoredColor | undefined,
-    extras: SpanExtras | undefined,
-  ): void => {
-    const key = `${colorKey(fg)}|${colorKey(bg)}|${extrasKey(extras)}`;
-    if (hasOpenSpan && key === openKey) {
+  const containerKeyAt = (position: number): string | null => {
+    const mode = outputModeAt(position);
+    if (mode === "none") {
+      return null;
+    }
+    if (mode === "native") {
+      const bg = bgAt[position];
+      return bg?.form === "native" ? `native|${bg.name}|${bg.marker}` : "native||";
+    }
+    return `span|${colorKey(fgAt[position])}|${colorKey(spanColorOf(bgAt[position]))}|${extrasKey(extrasAt[position])}`;
+  };
+
+  const ensureContainer = (position: number): void => {
+    const key = containerKeyAt(position);
+    if (key === null) {
+      closeContainer();
       return;
     }
-    closeSpan();
-    const openTag = buildOpenTag(fg, bg, extras);
+    const mode = outputModeAt(position);
+    if (openKey === key && openMode === mode) {
+      return;
+    }
+
+    closeContainer();
+
+    if (mode === "native") {
+      const bg = bgAt[position];
+      const marker = bg?.form === "native" ? bg.marker : "";
+      parts.push(`==${marker}`);
+      openKey = key;
+      openMode = "native";
+      return;
+    }
+
+    const openTag = buildOpenTag(fgAt[position], spanColorOf(bgAt[position]), extrasAt[position]);
     if (openTag !== "") {
       parts.push(openTag);
-      hasOpenSpan = true;
       openKey = key;
+      openMode = "span";
     }
   };
 
@@ -326,18 +696,19 @@ export function applyColorAction(
     const char = doc.charAt(cursor);
 
     if (structure.protectedMask[cursor] === 1) {
-      closeSpan();
+      closeContainer();
       parts.push(char);
       cursor += 1;
       continue;
     }
 
     if (char === "\n" || char === "\r") {
-      if (structure.joinableNewlineMask[cursor] === 1) {
-        ensureSpan(fgAt[cursor], bgAt[cursor], extrasAt[cursor]);
+      const mode = outputModeAt(cursor);
+      if (mode === "span" && structure.joinableNewlineMask[cursor] === 1) {
+        ensureContainer(cursor);
         parts.push(char);
       } else {
-        closeSpan();
+        closeContainer();
         parts.push(char);
       }
       cursor += 1;
@@ -346,7 +717,7 @@ export function applyColorAction(
 
     const emphasis = emphasisActions.get(cursor);
     if (emphasis !== undefined) {
-      ensureSpan(fgAt[cursor], bgAt[cursor], extrasAt[cursor]);
+      ensureContainer(cursor);
       if (emphasis.close !== undefined) {
         parts.push(emphasis.close);
       }
@@ -360,31 +731,40 @@ export function applyColorAction(
     if (insideManagedMask[cursor] === 1 && char === "<") {
       const inlineTag = INLINE_HTML_TAG.exec(doc.slice(cursor, replaceTo));
       if (inlineTag !== null) {
-        closeSpan();
+        closeContainer();
         parts.push(inlineTag[0]);
         cursor += inlineTag[0].length;
         continue;
       }
     }
 
-    const fg = fgAt[cursor];
-    const bg = bgAt[cursor];
-    ensureSpan(fg, bg, extrasAt[cursor]);
+    const mode = outputModeAt(cursor);
+    ensureContainer(cursor);
 
     const needsEscape =
       isSelected(cursor) &&
-      insideManagedMask[cursor] === 0 &&
-      (fg !== undefined || bg !== undefined);
+      mode !== "none" &&
+      insideColoredMask[cursor] === 0 &&
+      (fgAt[cursor] !== undefined || bgAt[cursor] !== undefined);
 
     parts.push(needsEscape ? escapeHtml(char) : char);
     cursor += 1;
   }
 
-  closeSpan();
+  closeContainer();
 
   const text = parts.join("");
+
+  let spanGeneratedForSelection = false;
+  for (let p = selection.from; p < selection.to; p++) {
+    if (isSelected(p) && isColorable(p) && outputModeAt(p) === "span") {
+      spanGeneratedForSelection = true;
+      break;
+    }
+  }
+
   const notices =
-    action.kind === "set"
+    action.kind === "set" && spanGeneratedForSelection
       ? computeNotices(doc, selection, exclusions, insideManagedMask)
       : [];
 

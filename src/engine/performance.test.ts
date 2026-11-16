@@ -104,4 +104,20 @@ describe("applyColorAction 性能", () => {
     },
     10_000,
   );
+
+  it(
+    "大量未闭合 == 不应退化为平方复杂度",
+    () => {
+      // 每个 "==" 都会向后寻找闭合标记；没有预计算时 24k 字符约需 1 秒以上。
+      const doc = "==a ".repeat(6_000);
+      const duration = measureAction(doc, { from: 0, to: doc.length }, {
+        kind: "set",
+        target: "text",
+        color: "red",
+      });
+
+      expect(duration).toBeLessThan(PERCEIVED_LAG_BUDGET_MS);
+    },
+    10_000,
+  );
 });

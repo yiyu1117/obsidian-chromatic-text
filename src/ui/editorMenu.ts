@@ -1,8 +1,12 @@
 import { MenuItem, type Menu } from "obsidian";
+import {
+  BACKGROUND_PRESETS,
+  backgroundPresetAction,
+} from "../backgroundPalette";
 import type { InspectedColor, SelectionInspection } from "../engine/inspectSelection";
 import type { ColorAction, ColorTarget } from "../engine/types";
 import { PRESET_COLORS } from "../palette";
-import { isCurrentPreset } from "./inspection";
+import { isCurrentBackgroundPreset, isCurrentPreset } from "./inspection";
 
 interface SubmenuMenu {
   addItem(callback: (item: MenuItem) => unknown): unknown;
@@ -27,39 +31,80 @@ export function supportsSubmenu(): boolean {
   }
 }
 
+const MENU_PALETTE_LIMIT = 12;
+
+function buildPaletteTitle(hex: string): DocumentFragment {
+  return createFragment((fragment) => {
+    const dot = fragment.createSpan({ cls: "ct-menu-swatch" });
+    dot.style.backgroundColor = hex;
+    fragment.createSpan({ text: hex });
+  });
+}
+
 function addColorSubmenu(
   menu: Menu,
   target: ColorTarget,
   title: string,
   icon: "palette" | "highlighter",
   current: InspectedColor,
+  palette: readonly string[],
   handlers: ColorMenuHandlers,
 ): void {
   menu.addItem((item) => {
     item.setTitle(title).setIcon(icon);
     const submenu = (item as SubmenuMenuItem).setSubmenu();
 
-    for (const preset of PRESET_COLORS) {
-      submenu.addItem((entry) =>
-        entry
-          .setTitle(preset.label)
-          .setChecked(isCurrentPreset(current, preset.name))
-          .onClick(() =>
-            handlers.apply({
-              kind: "set",
-              target,
-              color: preset.name,
-            }),
-          ),
-      );
+    if (target === "background") {
+      for (const preset of BACKGROUND_PRESETS) {
+        submenu.addItem((entry) =>
+          entry
+            .setTitle(preset.label)
+            .setChecked(isCurrentBackgroundPreset(current, preset.name))
+            .onClick(() => handlers.apply(backgroundPresetAction(preset.name))),
+        );
+      }
+    } else {
+      for (const preset of PRESET_COLORS) {
+        submenu.addItem((entry) =>
+          entry
+            .setTitle(preset.label)
+            .setChecked(isCurrentPreset(current, preset.name))
+            .onClick(() =>
+              handlers.apply({
+                kind: "set",
+                target,
+                color: preset.name,
+              }),
+            ),
+        );
+      }
+    }
+
+    const saved = palette.slice(0, MENU_PALETTE_LIMIT);
+    if (saved.length > 0) {
+      submenu.addSeparator();
+      for (const hex of saved) {
+        submenu.addItem((entry) =>
+          entry
+            .setTitle(buildPaletteTitle(hex))
+            .setChecked(current.kind === "custom" && current.hex === hex)
+            .onClick(() =>
+              handlers.apply({
+                kind: "set",
+                target,
+                color: { hex },
+              }),
+            ),
+        );
+      }
     }
 
     submenu.addSeparator();
 
     submenu.addItem((entry) =>
       entry
-        .setTitle("+ 自定义…")
-        .setIcon("pipette")
+        .setTitle("更多…")
+        .setIcon("more-horizontal")
         .setChecked(current.kind === "custom")
         .onClick(() => handlers.openPanel(target)),
     );
@@ -84,6 +129,7 @@ export function populateColorMenu(
   options: {
     useSubmenu: boolean;
     inspection: SelectionInspection;
+    palette: readonly string[];
     handlers: ColorMenuHandlers;
   },
 ): void {
@@ -103,6 +149,7 @@ export function populateColorMenu(
     "文字颜色",
     "palette",
     options.inspection.text,
+    options.palette,
     options.handlers,
   );
   addColorSubmenu(
@@ -111,6 +158,7 @@ export function populateColorMenu(
     "背景颜色",
     "highlighter",
     options.inspection.background,
+    options.palette,
     options.handlers,
   );
 }

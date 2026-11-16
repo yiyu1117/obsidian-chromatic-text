@@ -724,6 +724,20 @@ const inspectCases: InspectCase[] = [
     text: NONE,
     background: NONE,
   },
+  {
+    name: "行内公式中的 == 不被识别",
+    doc: "前$==🔴文字==$后",
+    selection: innerSelection("前$==🔴文字==$后", "==🔴文字=="),
+    text: NONE,
+    background: NONE,
+  },
+  {
+    name: "frontmatter 中的 == 不被识别",
+    doc: "---\n==🔴文字==\n---\n正文",
+    selection: innerSelection("---\n==🔴文字==\n---\n正文", "==🔴文字=="),
+    text: NONE,
+    background: NONE,
+  },
 ];
 
 describe("inspectSelection 原生高亮", () => {

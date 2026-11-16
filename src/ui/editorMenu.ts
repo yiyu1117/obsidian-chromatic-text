@@ -32,12 +32,23 @@ export function supportsSubmenu(): boolean {
   }
 }
 
+const MENU_PALETTE_LIMIT = 12;
+
+function buildPaletteTitle(hex: string): DocumentFragment {
+  return createFragment((fragment) => {
+    const dot = fragment.createSpan({ cls: "ct-menu-swatch" });
+    dot.style.backgroundColor = hex;
+    fragment.createSpan({ text: hex });
+  });
+}
+
 function addColorSubmenu(
   menu: Menu,
   target: ColorTarget,
   title: string,
   icon: "palette" | "highlighter",
   current: InspectedColor,
+  palette: readonly string[],
   handlers: ColorMenuHandlers,
 ): void {
   menu.addItem((item) => {
@@ -64,6 +75,25 @@ function addColorSubmenu(
                 kind: "set",
                 target,
                 color: preset.name,
+              }),
+            ),
+        );
+      }
+    }
+
+    const saved = palette.slice(0, MENU_PALETTE_LIMIT);
+    if (saved.length > 0) {
+      submenu.addSeparator();
+      for (const hex of saved) {
+        submenu.addItem((entry) =>
+          entry
+            .setTitle(buildPaletteTitle(hex))
+            .setChecked(current.kind === "custom" && current.hex === hex)
+            .onClick(() =>
+              handlers.apply({
+                kind: "set",
+                target,
+                color: { hex },
               }),
             ),
         );
@@ -100,6 +130,7 @@ export function populateColorMenu(
   options: {
     useSubmenu: boolean;
     inspection: SelectionInspection;
+    palette: readonly string[];
     handlers: ColorMenuHandlers;
   },
 ): void {
@@ -119,6 +150,7 @@ export function populateColorMenu(
     "文字颜色",
     "palette",
     options.inspection.text,
+    options.palette,
     options.handlers,
   );
   addColorSubmenu(
@@ -127,6 +159,7 @@ export function populateColorMenu(
     "背景颜色",
     "highlighter",
     options.inspection.background,
+    options.palette,
     options.handlers,
   );
 }

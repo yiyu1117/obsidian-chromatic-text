@@ -220,3 +220,84 @@ body.theme-dark .ct-bg-gray {
   justify-content: flex-end;
   gap: 8px;
 }
+
+.ct-color-panel .ct-custom-save-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.ct-color-panel .ct-palette-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ct-color-panel .ct-palette-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+}
+
+.ct-color-panel .ct-palette-item.is-dragging {
+  opacity: 0.5;
+}
+
+.ct-color-panel .ct-palette-swatch {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 50%;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.ct-color-panel .ct-palette-hex {
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+}
+
+.ct-color-panel .ct-palette-move,
+.ct-color-panel .ct-palette-remove {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.ct-color-panel .ct-palette-move:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.ct-color-panel .ct-palette-empty {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.ct-color-panel .ct-palette-empty[hidden] {
+  display: none;
+}
+
+.ct-color-panel .ct-palette-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.ct-menu-swatch {
+  display: inline-block;
+  width: 0.75em;
+  height: 0.75em;
+  margin-right: 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 50%;
+  vertical-align: middle;
+}

@@ -20,6 +20,13 @@ import type {
   NoticeKind,
 } from "./engine/types";
 import { PRESET_COLORS } from "./palette";
+import {
+  PALETTE_LIMIT,
+  mergePalette,
+  parsePaletteFile,
+  sanitizePalette,
+  serializePalette,
+} from "./paletteData";
 import { ColorPanelModal } from "./ui/ColorPanelModal";
 import { populateColorMenu, supportsSubmenu } from "./ui/editorMenu";
 import { resolveEditorSelection } from "./ui/selectionResolver";
@@ -31,9 +38,15 @@ const NOTICE_MESSAGES: Record<NoticeKind, string> = {
 };
 
 const UNMAPPABLE_SELECTION_NOTICE = "无法识别所选范围，请先展开颜色标签后再试。";
+const UNSUPPORTED_FILE_NOTICE = "当前环境不支持文件导入 / 导出。";
+const PALETTE_FILE_NAME = "chromatic-text-palette.json";
 
 // 移动端右键菜单以 sheet 形式收起，留出动画时间后再打开面板，避免面板被遮挡。
 const MOBILE_MENU_CLOSE_DELAY_MS = 250;
+
+interface ChromaticTextData {
+  palette: string[];
+}
 
 function detectNativeHighlights(): boolean {
   try {
@@ -48,9 +61,12 @@ export default class ChromaticTextPlugin extends Plugin {
   submenuSupported = false;
   nativeHighlightsEnabled = false;
 
-  onload(): void {
+  private data: ChromaticTextData = { palette: [] };
+
+  async onload(): Promise<void> {
     this.submenuSupported = supportsSubmenu();
     this.nativeHighlightsEnabled = detectNativeHighlights();
+    await this.loadPaletteData();
 
     this.registerEvent(
       this.app.workspace.on("editor-menu", (menu, editor) => {
@@ -80,6 +96,7 @@ export default class ChromaticTextPlugin extends Plugin {
     populateColorMenu(menu, {
       useSubmenu: this.submenuSupported,
       inspection,
+      palette: this.data.palette,
       handlers: {
         apply: (action) => {
           this.applyAction(editor, action, selection);
@@ -234,7 +251,93 @@ export default class ChromaticTextPlugin extends Plugin {
       initialTarget: target,
       inspection,
       nativeHighlights: this.nativeHighlightsEnabled,
+      getPalette: () => this.data.palette,
+      onPaletteChange: (next) => this.savePalette(next),
+      onImportPalette: (onImported) => this.importPaletteFromFile(onImported),
+      onExportPalette: () => this.exportPalette(),
       onApply: (action) => this.applyAction(editor, action, selection),
     }).open();
+  }
+
+  private async loadPaletteData(): Promise<void> {
+    try {
+      const loaded = (await this.loadData()) as Partial<ChromaticTextData> | null;
+      this.data = { palette: sanitizePalette(loaded?.palette) };
+    } catch {
+      this.data = { palette: [] };
+    }
+  }
+
+  private savePalette(next: string[]): void {
+    this.data = { palette: sanitizePalette(next) };
+    void this.saveData(this.data).catch(() => {
+      new Notice("色板保存失败，请检查插件数据目录。");
+    });
+  }
+
+  private importPaletteFromFile(onImported: () => void): void {
+    if (Platform.isMobile) {
+      new Notice(UNSUPPORTED_FILE_NOTICE);
+      return;
+    }
+
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "application/json,.json";
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (file === undefined) {
+        return;
+      }
+      void file
+        .text()
+        .then((text) => {
+          try {
+            const result = mergePalette(this.data.palette, parsePaletteFile(text));
+            this.savePalette(result.palette);
+            const parts = [
+              `导入 ${result.imported} 个颜色，跳过 ${result.skipped} 个。`,
+            ];
+            if (result.truncated > 0) {
+              parts.push(
+                `色板最多 ${PALETTE_LIMIT} 个颜色，已截断 ${result.truncated} 个。`,
+              );
+            }
+            new Notice(parts.join(" "));
+            onImported();
+          } catch (error) {
+            const message =
+              error instanceof Error ? error.message : "文件无法读取。";
+            new Notice(`导入失败：${message}`);
+          }
+        })
+        .catch(() => {
+          new Notice("导入失败：文件无法读取。");
+        });
+    };
+    input.click();
+  }
+
+  private exportPalette(): void {
+    if (Platform.isMobile) {
+      new Notice(UNSUPPORTED_FILE_NOTICE);
+      return;
+    }
+
+    try {
+      const blob = new Blob([serializePalette(this.data.palette)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = PALETTE_FILE_NAME;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      new Notice(UNSUPPORTED_FILE_NOTICE);
+    }
   }
 }

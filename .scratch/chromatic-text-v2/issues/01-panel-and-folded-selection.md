@@ -19,3 +19,5 @@
 ## Comments
 
 实现完成：`renderMapping` 新增 20 条映射用例；`selectionResolver` 使用运行时类型检测读取 `editor.cm`，DOM 映射失败只影响颜色菜单并提示。颜色面板崩溃根因是 `targetButtons` 字段只声明未初始化，现改为初始化的空记录并在刷新时防御。全量测试 218 条通过，构建通过，产物已复制到 `408专业课` vault。Obsidian 内的真实折叠 widget 选区与移动端菜单收起动画仍需人工验收。
+
+代码审查后：命名实体解码改为可选注入，DOM 适配层使用浏览器 `textarea` 解码 `&copy;` 等任意命名实体；移除未使用的 `mapRenderedOffsetToSource`。

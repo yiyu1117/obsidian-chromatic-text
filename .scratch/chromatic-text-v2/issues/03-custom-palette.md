@@ -19,3 +19,5 @@
 ## Comments
 
 实现完成：新增 `paletteData` 纯函数模块（28 条用例），插件改为异步加载 / 保存 `data.json` 中的 `palette`；面板新增「我的色板」、保存、删除、拖拽与上下移、导入 / 导出；子菜单按规范顺序展示最多 12 个色带项。全量 311 条测试通过，构建通过，产物已复制到 `408专业课` vault。文件选择 / 下载、拖拽排序、重启持久化与移动端提示需要人工验收。
+
+代码审查后：面板预设按钮改为携带 `isActive` 判定函数，移除 `PresetColor` / `BackgroundPresetName` 类型断言；`isCurrentBackgroundPreset` 移到 `ui/inspection.ts` 与 `isCurrentPreset` 同处。

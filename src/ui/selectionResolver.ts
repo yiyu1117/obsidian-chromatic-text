@@ -65,6 +65,17 @@ function findColorSpanAtWidget(doc: string, widgetPosition: number): ManagedSpan
   );
 }
 
+function createNamedEntityDecoder(
+  document: Document,
+): (name: string) => string | null {
+  const decoder = document.createElement("textarea");
+  return (name) => {
+    decoder.innerHTML = `&${name};`;
+    const decoded = decoder.value;
+    return decoded === `&${name};` ? null : decoded;
+  };
+}
+
 function renderedOffsetInWidget(
   widget: HTMLElement,
   node: Node,
@@ -99,7 +110,9 @@ function mapEndpoint(
 
     const span = findColorSpanAtWidget(doc, widgetPosition);
     if (span !== null) {
-      const map = buildRenderedSourceMap(span.inner, span.innerStart);
+      const map = buildRenderedSourceMap(span.inner, span.innerStart, {
+        decodeNamedEntity: createNamedEntityDecoder(widget.ownerDocument),
+      });
       if (widget.textContent !== map.text) {
         return { kind: "unmappable" };
       }

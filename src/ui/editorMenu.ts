@@ -2,12 +2,11 @@ import { MenuItem, type Menu } from "obsidian";
 import {
   BACKGROUND_PRESETS,
   backgroundPresetAction,
-  isCurrentBackgroundPreset,
 } from "../backgroundPalette";
 import type { InspectedColor, SelectionInspection } from "../engine/inspectSelection";
 import type { ColorAction, ColorTarget } from "../engine/types";
 import { PRESET_COLORS } from "../palette";
-import { isCurrentPreset } from "./inspection";
+import { isCurrentBackgroundPreset, isCurrentPreset } from "./inspection";
 
 interface SubmenuMenu {
   addItem(callback: (item: MenuItem) => unknown): unknown;

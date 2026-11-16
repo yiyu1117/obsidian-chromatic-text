@@ -222,6 +222,9 @@ export default class ChromaticTextPlugin extends Plugin {
     if (result === null) {
       return false;
     }
+    if (result.changed === false) {
+      return true;
+    }
 
     // 先提示、后修改文本：用户在颜色写入文档前就能看到失效语法提醒。
     for (const kind of new Set(result.notices)) {

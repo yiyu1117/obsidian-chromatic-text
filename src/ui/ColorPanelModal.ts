@@ -2,14 +2,16 @@ import { App, Component, Modal, Notice } from "obsidian";
 import {
   BACKGROUND_PRESETS,
   backgroundPresetAction,
-  isCurrentBackgroundPreset,
   isNativeBackgroundPreset,
   type BackgroundPresetName,
 } from "../backgroundPalette";
-import type { SelectionInspection } from "../engine/inspectSelection";
+import type {
+  InspectedColor,
+  SelectionInspection,
+} from "../engine/inspectSelection";
 import type { ColorAction, ColorTarget } from "../engine/types";
 import { normalizeHex } from "../hex";
-import { nativeToPreset } from "../nativeHighlight";
+import { nativeFallbackPreset } from "../nativeHighlight";
 import { PRESET_COLORS, PRESET_PALETTE, type PresetColor } from "../palette";
 import {
   PALETTE_LIMIT,
@@ -17,7 +19,11 @@ import {
   movePaletteColor,
   removePaletteColor,
 } from "../paletteData";
-import { inspectionForTarget, isCurrentPreset } from "./inspection";
+import {
+  inspectionForTarget,
+  isCurrentBackgroundPreset,
+  isCurrentPreset,
+} from "./inspection";
 
 export interface ColorPanelOptions {
   initialTarget: ColorTarget;
@@ -31,9 +37,9 @@ export interface ColorPanelOptions {
 }
 
 interface PresetButton {
-  name: string;
   button: HTMLButtonElement;
   dot: HTMLElement;
+  isActive: (current: InspectedColor) => boolean;
 }
 
 const TARGET_LABELS: Record<ColorTarget, string> = {
@@ -125,7 +131,7 @@ export class ColorPanelModal extends Modal {
       return PRESET_PALETTE[current.name][target].light;
     }
     if (current.kind === "native") {
-      return PRESET_PALETTE[nativeToPreset(current.name)][target].light;
+      return PRESET_PALETTE[nativeFallbackPreset(current.name)][target].light;
     }
     if (current.kind === "legacy") {
       return normalizeHex(current.raw) ?? "#123456";
@@ -160,12 +166,12 @@ export class ColorPanelModal extends Modal {
     const textGrid = section.createDiv({ cls: "ct-preset-grid" });
     this.presetGrids.text = textGrid;
     for (const preset of PRESET_COLORS) {
-      const entry = this.createPresetButton(textGrid, preset.name, preset.label, "text", () => {
+      const entry = this.createPresetButton(textGrid, preset.label, "text", () => {
         this.runAction(
           { kind: "set", target: "text", color: preset.name },
           "当前选区无法应用此颜色。",
         );
-      });
+      }, (current) => isCurrentPreset(current, preset.name));
       entry.dot.style.backgroundColor = preset.text.light;
       this.presetButtons.text.push(entry);
     }
@@ -175,7 +181,6 @@ export class ColorPanelModal extends Modal {
     for (const preset of BACKGROUND_PRESETS) {
       const entry = this.createPresetButton(
         backgroundGrid,
-        preset.name,
         preset.label,
         "background",
         () => {
@@ -184,6 +189,7 @@ export class ColorPanelModal extends Modal {
             "当前选区无法应用此颜色。",
           );
         },
+        (current) => isCurrentBackgroundPreset(current, preset.name),
       );
       this.applyBackgroundSwatch(entry.dot, preset.name);
       this.presetButtons.background.push(entry);
@@ -192,10 +198,10 @@ export class ColorPanelModal extends Modal {
 
   private createPresetButton(
     grid: HTMLElement,
-    name: string,
     label: string,
     target: ColorTarget,
     onClick: () => void,
+    isActive: (current: InspectedColor) => boolean,
   ): PresetButton {
     const button = grid.createEl("button", {
       cls: "ct-preset-button",
@@ -204,7 +210,7 @@ export class ColorPanelModal extends Modal {
     const dot = button.createSpan({ cls: "ct-swatch-dot" });
     button.createSpan({ cls: "ct-preset-label", text: label });
     this.events.registerDomEvent(button, "click", onClick);
-    return { name, button, dot };
+    return { button, dot, isActive };
   }
 
   private applyBackgroundSwatch(dot: HTMLElement, name: BackgroundPresetName): void {
@@ -468,11 +474,7 @@ export class ColorPanelModal extends Modal {
 
       const current = inspectionForTarget(this.inspection, target);
       for (const entry of this.presetButtons[target]) {
-        const active =
-          target === "text"
-            ? isCurrentPreset(current, entry.name as PresetColor)
-            : isCurrentBackgroundPreset(current, entry.name as BackgroundPresetName);
-        entry.button.classList.toggle("is-active", active);
+        entry.button.classList.toggle("is-active", entry.isActive(current));
       }
     }
 

@@ -1,24 +1,19 @@
 import type { PresetColor } from "./palette";
 
-export type NativeHighlightColor =
-  | "red"
-  | "orange"
-  | "yellow"
-  | "green"
-  | "blue"
-  | "purple"
-  | "default";
-
-export const NATIVE_HIGHLIGHT_COLORS: readonly NativeHighlightColor[] = [
+export const NATIVE_EMOJI_COLORS = [
   "red",
   "orange",
   "yellow",
   "green",
   "blue",
   "purple",
-];
+] as const;
 
-const NATIVE_EMOJI: Record<Exclude<NativeHighlightColor, "default">, string> = {
+export type NativeEmojiColor = (typeof NATIVE_EMOJI_COLORS)[number];
+
+export type NativeHighlightColor = NativeEmojiColor | "default";
+
+const NATIVE_EMOJI: Record<NativeEmojiColor, string> = {
   red: "🔴",
   orange: "🟠",
   yellow: "🟡",
@@ -28,7 +23,7 @@ const NATIVE_EMOJI: Record<Exclude<NativeHighlightColor, "default">, string> = {
 };
 
 // Obsidian 写入时统一使用圆形 emoji；识别时兼容方形变体。
-const EMOJI_TO_COLOR: Record<string, Exclude<NativeHighlightColor, "default">> = {
+const EMOJI_TO_COLOR: Record<string, NativeEmojiColor> = {
   "🔴": "red",
   "🟥": "red",
   "🟠": "orange",
@@ -49,7 +44,7 @@ export function isNativeHighlightColor(value: string): value is NativeHighlightC
 
 export function isNativeEmojiColor(
   value: NativeHighlightColor,
-): value is Exclude<NativeHighlightColor, "default"> {
+): value is NativeEmojiColor {
   return value !== "default";
 }
 
@@ -58,7 +53,7 @@ export function nativeEmojiFor(name: NativeHighlightColor): string {
 }
 
 export function parseNativeEmoji(value: string): {
-  name: Exclude<NativeHighlightColor, "default">;
+  name: NativeEmojiColor;
   length: number;
 } | null {
   const emoji = value.slice(0, 2);
@@ -69,6 +64,7 @@ export function parseNativeEmoji(value: string): {
   return { name, length: 2 };
 }
 
-export function nativeToPreset(name: NativeHighlightColor): PresetColor {
+/** 原生颜色无法使用 span 背景时的回退色：默认高亮回退为黄色。 */
+export function nativeFallbackPreset(name: NativeHighlightColor): PresetColor {
   return name === "default" ? "yellow" : name;
 }

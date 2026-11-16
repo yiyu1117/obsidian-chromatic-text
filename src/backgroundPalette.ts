@@ -1,6 +1,8 @@
-import type { InspectedColor } from "./engine/inspectSelection";
 import type { ColorAction } from "./engine/types";
-import type { NativeHighlightColor } from "./nativeHighlight";
+import {
+  NATIVE_EMOJI_COLORS,
+  type NativeHighlightColor,
+} from "./nativeHighlight";
 import { PRESET_COLORS } from "./palette";
 
 export type BackgroundPresetName = NativeHighlightColor | "cyan" | "pink" | "gray";
@@ -19,14 +21,7 @@ export const BACKGROUND_PRESETS: readonly BackgroundPresetDefinition[] = [
   })),
 ];
 
-const NATIVE_NAMES: ReadonlySet<string> = new Set([
-  "red",
-  "orange",
-  "yellow",
-  "green",
-  "blue",
-  "purple",
-]);
+const NATIVE_NAMES: ReadonlySet<string> = new Set(NATIVE_EMOJI_COLORS);
 
 export function isNativeBackgroundPreset(
   name: BackgroundPresetName,
@@ -47,17 +42,4 @@ export function backgroundPresetAction(name: BackgroundPresetName): ColorAction 
     target: "background",
     color: name,
   };
-}
-
-export function isCurrentBackgroundPreset(
-  current: InspectedColor,
-  name: BackgroundPresetName,
-): boolean {
-  if (name === "default") {
-    return current.kind === "native" && current.name === "default";
-  }
-  if (current.kind === "preset" || current.kind === "native") {
-    return current.name === name;
-  }
-  return false;
 }

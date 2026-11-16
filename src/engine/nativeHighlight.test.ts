@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import type { NativeHighlightColor } from "../nativeHighlight";
+import { PRESET_PALETTE } from "../palette";
 import { applyColorAction, isSelectionColorable } from "./applyColorAction";
 import { inspectSelection } from "./inspectSelection";
 import type {
@@ -39,6 +41,7 @@ interface ApplyCase {
   replaceFrom: number;
   replaceTo: number;
   notices: NoticeKind[];
+  changed?: boolean;
 }
 
 function fullSelection(doc: string): EditorSelection {
@@ -314,6 +317,7 @@ const applyCases: ApplyCase[] = [
     replaceFrom: 0,
     replaceTo: "==🟥文字==".length,
     notices: [],
+    changed: false,
   },
   {
     name: "原生红同色操作保持原形式",
@@ -326,6 +330,7 @@ const applyCases: ApplyCase[] = [
     replaceFrom: 0,
     replaceTo: NATIVE_RED_TEXT.length,
     notices: [],
+    changed: false,
   },
   {
     name: "预设背景红作用于原生红：保留原生形式",
@@ -338,6 +343,7 @@ const applyCases: ApplyCase[] = [
     replaceFrom: 0,
     replaceTo: NATIVE_RED_TEXT.length,
     notices: [],
+    changed: false,
   },
   {
     name: "原生红同语义作用于 span 红：保留 span 形式",
@@ -350,6 +356,7 @@ const applyCases: ApplyCase[] = [
     replaceFrom: 0,
     replaceTo: `${BG_RED}文字</span>`.length,
     notices: [],
+    changed: false,
   },
   {
     name: "清除原生红背景",
@@ -376,15 +383,40 @@ const applyCases: ApplyCase[] = [
     notices: [],
   },
   {
-    name: "原生局部改为另一种原生色：拆分为三段",
+    name: "原生局部改为另一种原生色：相邻原生分隔符改用 span 避免 ====",
     doc: NATIVE_RED_ABC,
     selection: innerSelection(NATIVE_RED_ABC, "乙"),
     action: { kind: "set", target: "background", color: { kind: "native", name: "blue" } },
     options: NATIVE_ON,
-    expectedDoc: "==🔴甲====🔵乙====🔴丙==",
-    text: "==🔴甲====🔵乙====🔴丙==",
+    expectedDoc:
+      `==🔴甲==${BG_BLUE}乙</span>==🔴丙==`,
+    text: `==🔴甲==${BG_BLUE}乙</span>==🔴丙==`,
     replaceFrom: 0,
     replaceTo: NATIVE_RED_ABC.length,
+    notices: [],
+  },
+  {
+    name: "紧跟在原生高亮后的文字改用 span 避免 ====",
+    doc: "==🔴甲==乙",
+    selection: { from: "==🔴甲==".length, to: "==🔴甲==乙".length },
+    action: { kind: "set", target: "background", color: { kind: "native", name: "blue" } },
+    options: NATIVE_ON,
+    expectedDoc: `==🔴甲==${BG_BLUE}乙</span>`,
+    text: `${BG_BLUE}乙</span>`,
+    replaceFrom: "==🔴甲==".length,
+    replaceTo: "==🔴甲==乙".length,
+    notices: [],
+  },
+  {
+    name: "紧挨在原生高亮前的文字改用 span 避免 ====",
+    doc: "甲==🔴乙==",
+    selection: { from: 0, to: 1 },
+    action: { kind: "set", target: "background", color: { kind: "native", name: "blue" } },
+    options: NATIVE_ON,
+    expectedDoc: `${BG_BLUE}甲</span>==🔴乙==`,
+    text: `${BG_BLUE}甲</span>`,
+    replaceFrom: 0,
+    replaceTo: 1,
     notices: [],
   },
   {
@@ -448,16 +480,30 @@ const applyCases: ApplyCase[] = [
     notices: [],
   },
   {
-    name: "已有跨行原生高亮同色操作按行拆分",
+    name: "已有跨行原生高亮同色操作保持原形式",
     doc: "==🔴甲\n乙==",
     selection: fullSelection("==🔴甲\n乙=="),
     action: { kind: "set", target: "background", color: { kind: "native", name: "red" } },
     options: NATIVE_ON,
-    expectedDoc: "==🔴甲==\n==🔴乙==",
-    text: "==🔴甲==\n==🔴乙==",
+    expectedDoc: "==🔴甲\n乙==",
+    text: "==🔴甲\n乙==",
     replaceFrom: 0,
     replaceTo: "==🔴甲\n乙==".length,
     notices: [],
+    changed: false,
+  },
+  {
+    name: "相邻同色原生高亮同色操作不合并重写",
+    doc: "==🔴甲====🔴乙==",
+    selection: fullSelection("==🔴甲====🔴乙=="),
+    action: { kind: "set", target: "background", color: { kind: "native", name: "red" } },
+    options: NATIVE_ON,
+    expectedDoc: "==🔴甲====🔴乙==",
+    text: "==🔴甲====🔴乙==",
+    replaceFrom: 0,
+    replaceTo: "==🔴甲====🔴乙==".length,
+    notices: [],
+    changed: false,
   },
   {
     name: "原生背景内部保留 Markdown 粗体",
@@ -493,6 +539,30 @@ const applyCases: ApplyCase[] = [
     text: `${BOTH_RED_YELLOW}<b>粗体</b></span>`,
     replaceFrom: 0,
     replaceTo: "==🟡**粗体**==".length,
+    notices: [],
+  },
+  {
+    name: "原生高亮转 span 时把斜体转换为 i 标签",
+    doc: "==🟡*斜体*==",
+    selection: fullSelection("==🟡*斜体*=="),
+    action: { kind: "set", target: "text", color: "red" },
+    options: NATIVE_ON,
+    expectedDoc: `${BOTH_RED_YELLOW}<i>斜体</i></span>`,
+    text: `${BOTH_RED_YELLOW}<i>斜体</i></span>`,
+    replaceFrom: 0,
+    replaceTo: "==🟡*斜体*==".length,
+    notices: [],
+  },
+  {
+    name: "原生彩色高亮改为默认高亮",
+    doc: "==🔴文字==",
+    selection: innerSelection("==🔴文字==", "文字"),
+    action: { kind: "set", target: "background", color: { kind: "native", name: "default" } },
+    options: NATIVE_ON,
+    expectedDoc: "==文字==",
+    text: "==文字==",
+    replaceFrom: 0,
+    replaceTo: "==🔴文字==".length,
     notices: [],
   },
   {
@@ -592,12 +662,24 @@ const unmanageableDoc = '==<span style="color:red">文字</span>==';
 describe("applyColorAction 原生高亮", () => {
   it.each(applyCases)(
     "$name",
-    ({ doc, selection, action, options, expectedDoc, text, replaceFrom, replaceTo, notices }) => {
+    ({
+      doc,
+      selection,
+      action,
+      options,
+      expectedDoc,
+      text,
+      replaceFrom,
+      replaceTo,
+      notices,
+      changed,
+    }) => {
       expect(applyColorAction(doc, selection, action, options)).toEqual({
         doc: expectedDoc,
         replace: { from: replaceFrom, to: replaceTo, text },
         selection: { from: replaceFrom, to: replaceFrom + text.length },
         notices,
+        ...(changed === undefined ? {} : { changed }),
       });
     },
   );
@@ -759,5 +841,73 @@ describe("原生高亮的选区可编辑性", () => {
 
   it("==<span> 混合结构不可上色", () => {
     expect(isSelectionColorable(unmanageableDoc, fullSelection(unmanageableDoc))).toBe(false);
+  });
+});
+
+const NATIVE_COLOR_CASES: ReadonlyArray<{
+  name: Exclude<NativeHighlightColor, "default">;
+  emoji: string;
+}> = [
+  { name: "red", emoji: "🔴" },
+  { name: "orange", emoji: "🟠" },
+  { name: "yellow", emoji: "🟡" },
+  { name: "green", emoji: "🟢" },
+  { name: "blue", emoji: "🔵" },
+  { name: "purple", emoji: "🟣" },
+];
+
+describe("原生六色的改色、清除与文字色叠加", () => {
+  it.each(NATIVE_COLOR_CASES)("$name：改色", ({ name, emoji }) => {
+    const doc = "==🔴文字==";
+    const expected = `==${emoji}文字==`;
+    expect(
+      applyColorAction(
+        doc,
+        { from: 4, to: 6 },
+        { kind: "set", target: "background", color: { kind: "native", name } },
+        NATIVE_ON,
+      ),
+    ).toEqual({
+      doc: expected,
+      replace: { from: 0, to: doc.length, text: expected },
+      selection: { from: 0, to: expected.length },
+      notices: [],
+      ...(name === "red" ? { changed: false } : {}),
+    });
+  });
+
+  it.each(NATIVE_COLOR_CASES)("$name：清除原生背景", ({ emoji }) => {
+    const doc = `==${emoji}文字==`;
+    expect(
+      applyColorAction(
+        doc,
+        { from: 4, to: 6 },
+        { kind: "clear", target: "background" },
+        NATIVE_ON,
+      ),
+    ).toEqual({
+      doc: "文字",
+      replace: { from: 0, to: doc.length, text: "文字" },
+      selection: { from: 0, to: 2 },
+      notices: [],
+    });
+  });
+
+  it.each(NATIVE_COLOR_CASES)("$name：叠加文字色退回 span", ({ name }) => {
+    const doc = `${FG_RED}文字</span>`;
+    const expected = `<span class="ct-fg-red ct-bg-${name}" style="color:#d32f2f;background-color:${PRESET_PALETTE[name].background.light}">文字</span>`;
+    expect(
+      applyColorAction(
+        doc,
+        innerSelection(doc, "文字"),
+        { kind: "set", target: "background", color: { kind: "native", name } },
+        NATIVE_ON,
+      ),
+    ).toEqual({
+      doc: expected,
+      replace: { from: 0, to: doc.length, text: expected },
+      selection: { from: 0, to: expected.length },
+      notices: [],
+    });
   });
 });

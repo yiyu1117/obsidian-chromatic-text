@@ -2,7 +2,7 @@ import { normalizeHex } from "../hex";
 import {
   isNativeHighlightColor,
   nativeEmojiFor,
-  nativeToPreset,
+  nativeFallbackPreset,
   type NativeHighlightColor,
 } from "../nativeHighlight";
 import { PRESET_PALETTE, isPresetColor } from "../palette";
@@ -12,6 +12,7 @@ import { computeNotices, selectionIsExcluded } from "./exclusions";
 import {
   colorKey,
   extrasKey,
+  markMask,
   type SpanExtras,
   type StoredColor,
 } from "./spanScanner";
@@ -124,9 +125,19 @@ function spanColorOf(bg: BackgroundStorage | undefined): StoredColor | undefined
     return undefined;
   }
   if (bg.form === "native") {
-    return { kind: "preset", name: nativeToPreset(bg.name) };
+    return { kind: "preset", name: nativeFallbackPreset(bg.name) };
   }
   return bg.color;
+}
+
+function backgroundStorageKey(bg: BackgroundStorage | undefined): string {
+  if (bg === undefined) {
+    return "";
+  }
+  if (bg.form === "native") {
+    return `native|${bg.name}|${bg.marker}`;
+  }
+  return `span|${colorKey(bg.color)}`;
 }
 
 function backgroundIntentFor(
@@ -178,7 +189,7 @@ function applyBackgroundIntent(
     }
     return {
       form: "span",
-      color: { kind: "preset", name: nativeToPreset(intent.name) },
+      color: { kind: "preset", name: nativeFallbackPreset(intent.name) },
     };
   }
 
@@ -229,6 +240,119 @@ export function isSelectionColorable(doc: string, selection: EditorSelection): b
   }
 
   return false;
+}
+
+interface NativeRunState {
+  key: string;
+  from: number;
+  to: number;
+  overridden: boolean;
+}
+
+/**
+ * 相邻的两个原生高亮会生成 `====`，Obsidian 对连续等号的分隔符解析不可靠。
+ * 当一段原生背景紧邻另一段原生背景（包括替换范围边界外已有的原生高亮）时，
+ * 把后一段降级为 span 背景，保证输出始终是合法的独立高亮。
+ */
+function computeNativeAdjacencyOverrides(
+  doc: string,
+  replaceFrom: number,
+  replaceTo: number,
+  markupMask: Uint8Array,
+  protectedMask: Uint8Array,
+  baseModeAt: (position: number) => OutputMode,
+  nativeKeyAt: (position: number) => string,
+  startsAfterNativeClose: boolean,
+  endsBeforeNativeOpen: boolean,
+): Uint8Array {
+  const overrides = new Uint8Array(doc.length);
+  let current: NativeRunState | null = null;
+  let previousNativeKey: string | null = null;
+  let emittedAny = false;
+  let emittedAfterLastNative = true;
+
+  const endCurrent = (): NativeRunState | null => {
+    if (current === null) {
+      return null;
+    }
+    const finished = current;
+    if (finished.overridden) {
+      markMask(overrides, finished.from, finished.to);
+      previousNativeKey = null;
+    } else {
+      previousNativeKey = finished.key;
+    }
+    current = null;
+    return finished;
+  };
+
+  const emitNonNative = (): void => {
+    endCurrent();
+    previousNativeKey = null;
+    emittedAny = true;
+    emittedAfterLastNative = true;
+  };
+
+  for (let position = replaceFrom; position < replaceTo; position++) {
+    if (markupMask[position] === 1) {
+      continue;
+    }
+    if (protectedMask[position] === 1) {
+      emitNonNative();
+      continue;
+    }
+
+    const char = doc.charAt(position);
+    if (char === "\n" || char === "\r") {
+      emitNonNative();
+      continue;
+    }
+
+    const mode = baseModeAt(position);
+    if (mode !== "native") {
+      emitNonNative();
+      continue;
+    }
+
+    const key = nativeKeyAt(position);
+    if (current !== null && current.key === key) {
+      current.to = position + 1;
+      emittedAny = true;
+      emittedAfterLastNative = false;
+      continue;
+    }
+
+    if (current !== null) {
+      endCurrent();
+    }
+
+    const boundaryOverride: boolean = !emittedAny && startsAfterNativeClose;
+    const adjacentOverride: boolean =
+      previousNativeKey !== null && previousNativeKey !== key;
+
+    current = {
+      key,
+      from: position,
+      to: position + 1,
+      overridden: boundaryOverride || adjacentOverride,
+    };
+    previousNativeKey = null;
+    emittedAny = true;
+    emittedAfterLastNative = false;
+  }
+
+  const finalRun = endCurrent();
+
+  if (
+    endsBeforeNativeOpen &&
+    !emittedAfterLastNative &&
+    finalRun !== null &&
+    !finalRun.overridden
+  ) {
+    markMask(overrides, finalRun.from, finalRun.to);
+  }
+
+  return overrides;
 }
 
 export function applyColorAction(
@@ -386,32 +510,53 @@ export function applyColorAction(
       ? backgroundIntentFor(nativeIntent, setColor, nativeHighlights)
       : null;
 
+  let changed = false;
   for (let p = replaceFrom; p < replaceTo; p++) {
     if (!isSelected(p) || !isColorable(p)) {
       continue;
     }
     if (action.kind === "set") {
       if (action.target === "text") {
-        if (setColor !== undefined) {
+        if (setColor !== undefined && colorKey(fgAt[p]) !== colorKey(setColor)) {
           fgAt[p] = setColor;
+          changed = true;
         }
       } else if (backgroundIntent !== null) {
-        bgAt[p] = applyBackgroundIntent(
+        const next = applyBackgroundIntent(
           bgAt[p],
           backgroundIntent,
           fgAt[p],
           extrasAt[p],
           nativeHighlights,
         );
+        if (backgroundStorageKey(next) !== backgroundStorageKey(bgAt[p])) {
+          bgAt[p] = next;
+          changed = true;
+        }
       }
     } else if (action.target === "text") {
-      fgAt[p] = undefined;
-    } else {
+      if (fgAt[p] !== undefined) {
+        fgAt[p] = undefined;
+        changed = true;
+      }
+    } else if (bgAt[p] !== undefined) {
       bgAt[p] = undefined;
+      changed = true;
     }
   }
 
-  const outputModeAt = (position: number): OutputMode => {
+  if (!changed) {
+    const original = doc.slice(replaceFrom, replaceTo);
+    return {
+      doc,
+      replace: { from: replaceFrom, to: replaceTo, text: original },
+      selection: { from: replaceFrom, to: replaceFrom + original.length },
+      notices: [],
+      changed: false,
+    };
+  }
+
+  const baseOutputModeAt = (position: number): OutputMode => {
     const fg = fgAt[position];
     const bg = bgAt[position];
     const extras = extrasAt[position];
@@ -429,6 +574,26 @@ export function applyColorAction(
     }
     return "span";
   };
+
+  const nativeKeyAt = (position: number): string => {
+    const bg = bgAt[position];
+    return bg?.form === "native" ? `native|${bg.name}|${bg.marker}` : "native||";
+  };
+
+  const modeOverrides = computeNativeAdjacencyOverrides(
+    doc,
+    replaceFrom,
+    replaceTo,
+    markupMask,
+    structure.protectedMask,
+    baseOutputModeAt,
+    nativeKeyAt,
+    natives.some((native) => native.closeEnd === replaceFrom),
+    natives.some((native) => native.openStart === replaceTo),
+  );
+
+  const outputModeAt = (position: number): OutputMode =>
+    modeOverrides[position] === 1 ? "span" : baseOutputModeAt(position);
 
   const uniformKeyAt = (position: number): string =>
     `${colorKey(fgAt[position])}|${colorKey(spanColorOf(bgAt[position]))}|${extrasKey(extrasAt[position])}|${outputModeAt(position)}`;

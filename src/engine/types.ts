@@ -40,4 +40,6 @@ export interface ColorActionResult {
   replace: TextReplacement;
   selection: EditorSelection;
   notices: NoticeKind[];
+  /** 同色操作为 false，调用方应跳过文本替换以避免无意义的撤销记录。 */
+  changed?: boolean;
 }

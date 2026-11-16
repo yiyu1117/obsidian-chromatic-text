@@ -13,12 +13,24 @@ export interface RenderedSourceMap {
   offsets: number[];
 }
 
+export interface RenderMapOptions {
+  /**
+   * 解码内置表之外的命名实体。调用方（DOM 适配层）可传入浏览器解码器，
+   * 使 `&copy;` 等实体也能参与映射；纯函数测试默认不提供。
+   */
+  decodeNamedEntity?: (name: string) => string | null;
+}
+
 interface DecodedEntity {
   text: string;
   length: number;
 }
 
-function decodeEntity(inner: string, index: number): DecodedEntity | null {
+function decodeEntity(
+  inner: string,
+  index: number,
+  options: RenderMapOptions,
+): DecodedEntity | null {
   const semicolon = inner.indexOf(";", index + 1);
   if (semicolon < 0 || semicolon - index > 12) {
     return null;
@@ -47,7 +59,15 @@ function decodeEntity(inner: string, index: number): DecodedEntity | null {
   if (!/^[a-zA-Z][a-zA-Z0-9]*$/.test(body)) {
     return null;
   }
-  const decoded = NAMED_ENTITIES[body];
+
+  let decoded = NAMED_ENTITIES[body];
+  if (decoded === undefined && options.decodeNamedEntity !== undefined) {
+    try {
+      decoded = options.decodeNamedEntity(body) ?? undefined;
+    } catch {
+      decoded = undefined;
+    }
+  }
   if (decoded === undefined) {
     return null;
   }
@@ -96,6 +116,7 @@ function skipMarkup(inner: string, index: number): number | null {
 export function buildRenderedSourceMap(
   inner: string,
   innerStart: number,
+  options: RenderMapOptions = {},
 ): RenderedSourceMap {
   const chunks: string[] = [];
   const offsets: number[] = [];
@@ -113,7 +134,7 @@ export function buildRenderedSourceMap(
     }
 
     if (char === "&") {
-      const entity = decodeEntity(inner, index);
+      const entity = decodeEntity(inner, index, options);
       if (entity !== null) {
         chunks.push(entity.text);
         for (let unit = 0; unit < entity.text.length; unit++) {
@@ -131,19 +152,4 @@ export function buildRenderedSourceMap(
 
   offsets.push(innerStart + inner.length);
   return { text: chunks.join(""), offsets };
-}
-
-export function mapRenderedOffsetToSource(
-  inner: string,
-  innerStart: number,
-  renderedOffset: number,
-): number | null {
-  if (!Number.isInteger(renderedOffset) || renderedOffset < 0) {
-    return null;
-  }
-  const map = buildRenderedSourceMap(inner, innerStart);
-  if (renderedOffset > map.text.length) {
-    return null;
-  }
-  return map.offsets[renderedOffset] ?? null;
 }

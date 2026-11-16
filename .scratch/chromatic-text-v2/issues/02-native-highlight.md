@@ -20,3 +20,9 @@
 ## Comments
 
 实现完成：新增 `nativeHighlight`、`nativeScanner`、`analysis` 与 `backgroundPalette`，`applyColorAction` / `inspectSelection` 统一识别原生 `==`。新增 63 条原生高亮用例；全量 281 条测试通过，构建通过，产物已复制到 `408专业课` vault。真实 Obsidian 中的渲染、原生 emoji 隐藏、相邻原生高亮（如局部改色产生的 `====` 边界）仍需人工验收；若发现相邻分隔符解析异常，需要调整局部分段策略。
+
+代码审查后修复：
+- 同色操作短路：`applyColorAction` 返回 `changed: false`，调用方跳过文本替换；跨行原生高亮、相邻同色高亮与带额外属性的 span 不再被无意义重写。
+- 相邻原生高亮降级：局部改色或紧邻已有原生高亮时，后一段改用 span 背景，避免生成 `====`；新增边界用例。
+- 性能：原生扫描预计算 `nextClose` / `nextBoundary` / 转义表，`"==a "×6000` 从约 1.4s 降到预算内，并新增性能测试。
+- 补齐六色改色 / 清除 / 文字色叠加、默认高亮改色、斜体转 `<i>` 的测试；移除未使用导出并重命名 `nativeFallbackPreset`。

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { buildRenderedSourceMap, mapRenderedOffsetToSource } from "./renderMapping";
+import { buildRenderedSourceMap } from "./renderMapping";
 
 interface MapCase {
   name: string;
   inner: string;
   innerStart: number;
   offset: number;
-  expected: number | null;
+  expected: number;
 }
 
 const cases: MapCase[] = [
@@ -116,20 +116,6 @@ const cases: MapCase[] = [
     expected: 1,
   },
   {
-    name: "负偏移返回 null",
-    inner: "文字",
-    innerStart: 0,
-    offset: -1,
-    expected: null,
-  },
-  {
-    name: "超出渲染文本长度的偏移返回 null",
-    inner: "文字",
-    innerStart: 0,
-    offset: 3,
-    expected: null,
-  },
-  {
     name: "空内层只允许 0 偏移",
     inner: "",
     innerStart: 42,
@@ -138,9 +124,26 @@ const cases: MapCase[] = [
   },
 ];
 
-describe("mapRenderedOffsetToSource", () => {
+describe("buildRenderedSourceMap 偏移映射", () => {
   it.each(cases)("$name", ({ inner, innerStart, offset, expected }) => {
-    expect(mapRenderedOffsetToSource(inner, innerStart, offset)).toBe(expected);
+    expect(buildRenderedSourceMap(inner, innerStart).offsets[offset]).toBe(expected);
+  });
+});
+
+describe("命名实体解码", () => {
+  it("使用调用方提供的解码器处理内置表之外的实体", () => {
+    const map = buildRenderedSourceMap("a&copy;b", 0, {
+      decodeNamedEntity: (name) => (name === "copy" ? "©" : null),
+    });
+    expect(map.text).toBe("a©b");
+    expect(map.offsets).toEqual([0, 1, 7, 8]);
+  });
+
+  it("解码器返回 null 时按字面量处理", () => {
+    const map = buildRenderedSourceMap("&unknown;", 0, {
+      decodeNamedEntity: () => null,
+    });
+    expect(map.text).toBe("&unknown;");
   });
 });
 

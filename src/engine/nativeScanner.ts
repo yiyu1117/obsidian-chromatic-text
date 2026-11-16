@@ -4,7 +4,6 @@ import {
 } from "../nativeHighlight";
 import { markMask } from "./spanScanner";
 import type { Exclusions } from "./exclusions";
-import { isEscapedAt } from "./structure";
 
 export interface NativeHighlight {
   openStart: number;
@@ -96,15 +95,98 @@ function buildExcludedMask(doc: string, context: NativeScanContext): Uint8Array 
   return mask;
 }
 
+/**
+ * 预计算每个位置是否被反斜杠转义，避免扫描时反复向前数反斜杠。
+ */
+function buildEscapeMask(doc: string): Uint8Array {
+  const escaped = new Uint8Array(doc.length);
+  let backslashes = 0;
+
+  for (let index = 0; index < doc.length; index++) {
+    escaped[index] = backslashes % 2 === 1 ? 1 : 0;
+    backslashes = doc.charAt(index) === "\\" ? backslashes + 1 : 0;
+  }
+
+  return escaped;
+}
+
+function isCloseCandidate(
+  doc: string,
+  excluded: Uint8Array,
+  escaped: Uint8Array,
+  index: number,
+): boolean {
+  if (index + 1 >= doc.length) {
+    return false;
+  }
+  if (doc.charAt(index) !== "=" || doc.charAt(index + 1) !== "=") {
+    return false;
+  }
+  if (
+    escaped[index] === 1 ||
+    excluded[index] === 1 ||
+    excluded[index + 1] === 1
+  ) {
+    return false;
+  }
+  const previous = doc.charAt(index - 1);
+  return previous !== "" && !/\s/.test(previous);
+}
+
+/**
+ * nextClose[i] 为从 i 开始最近的合法闭合 `==` 位置；没有时为文档长度。
+ */
+function buildNextClose(
+  doc: string,
+  excluded: Uint8Array,
+  escaped: Uint8Array,
+): Uint32Array {
+  const length = doc.length;
+  const nextClose = new Uint32Array(length + 1);
+  nextClose[length] = length;
+
+  for (let index = length - 1; index >= 0; index--) {
+    nextClose[index] = isCloseCandidate(doc, excluded, escaped, index)
+      ? index
+      : (nextClose[index + 1] ?? length);
+  }
+
+  return nextClose;
+}
+
+/**
+ * nextBoundary[i] 为从 i 开始第一个不可跨行的换行位置；没有时为文档长度。
+ */
+function buildNextBoundary(doc: string, joinableNewlineMask: Uint8Array): Uint32Array {
+  const length = doc.length;
+  const nextBoundary = new Uint32Array(length + 1);
+  nextBoundary[length] = length;
+
+  for (let index = length - 1; index >= 0; index--) {
+    const char = doc.charAt(index);
+    const isBoundary =
+      (char === "\n" || char === "\r") && joinableNewlineMask[index] !== 1;
+    nextBoundary[index] = isBoundary
+      ? index
+      : (nextBoundary[index + 1] ?? length);
+  }
+
+  return nextBoundary;
+}
+
 export function scanNativeHighlights(
   doc: string,
   context: NativeScanContext,
 ): NativeHighlight[] {
   const excluded = buildExcludedMask(doc, context);
+  const escaped = buildEscapeMask(doc);
+  const nextClose = buildNextClose(doc, excluded, escaped);
+  const nextBoundary = buildNextBoundary(doc, context.joinableNewlineMask);
   const highlights: NativeHighlight[] = [];
+  const length = doc.length;
   let index = 0;
 
-  while (index + 1 < doc.length) {
+  while (index + 1 < length) {
     if (excluded[index] === 1) {
       index += 1;
       continue;
@@ -112,7 +194,8 @@ export function scanNativeHighlights(
     if (
       doc.charAt(index) !== "=" ||
       doc.charAt(index + 1) !== "=" ||
-      isEscapedAt(doc, index)
+      escaped[index] === 1 ||
+      excluded[index + 1] === 1
     ) {
       index += 1;
       continue;
@@ -136,40 +219,11 @@ export function scanNativeHighlights(
       continue;
     }
 
-    let closeStart = -1;
-    let scan = cursor;
-    while (scan + 1 < doc.length) {
-      const char = doc.charAt(scan);
-
-      if (char === "\n" || char === "\r") {
-        if (context.joinableNewlineMask[scan] !== 1) {
-          break;
-        }
-        scan += 1;
-        continue;
-      }
-
-      if (excluded[scan] === 1 || excluded[scan + 1] === 1) {
-        scan += 1;
-        continue;
-      }
-
-      if (
-        doc.charAt(scan) === "=" &&
-        doc.charAt(scan + 1) === "=" &&
-        !isEscapedAt(doc, scan)
-      ) {
-        const previous = doc.charAt(scan - 1);
-        if (previous !== "" && !/\s/.test(previous)) {
-          closeStart = scan;
-          break;
-        }
-      }
-
-      scan += 1;
-    }
-
-    if (closeStart < 0 || closeStart <= cursor) {
+    const closeStart = nextClose[cursor] ?? length;
+    if (
+      closeStart <= cursor ||
+      closeStart >= (nextBoundary[cursor] ?? length)
+    ) {
       index += 2;
       continue;
     }

@@ -118,6 +118,38 @@ body.theme-dark .ct-bg-gray {
   gap: 8px;
 }
 
+.ct-color-panel .ct-preset-grid[hidden] {
+  display: none;
+}
+
+.ct-color-panel .ct-swatch-native-default {
+  background-color: var(--highlight-background, rgba(255, 224, 102, 0.3));
+}
+
+.ct-color-panel .ct-swatch-native-red {
+  background-color: var(--highlight-background-red, rgba(255, 0, 0, 0.3));
+}
+
+.ct-color-panel .ct-swatch-native-orange {
+  background-color: var(--highlight-background-orange, rgba(255, 140, 0, 0.3));
+}
+
+.ct-color-panel .ct-swatch-native-yellow {
+  background-color: var(--highlight-background-yellow, rgba(255, 212, 59, 0.3));
+}
+
+.ct-color-panel .ct-swatch-native-green {
+  background-color: var(--highlight-background-green, rgba(64, 192, 87, 0.3));
+}
+
+.ct-color-panel .ct-swatch-native-blue {
+  background-color: var(--highlight-background-blue, rgba(51, 154, 240, 0.3));
+}
+
+.ct-color-panel .ct-swatch-native-purple {
+  background-color: var(--highlight-background-purple, rgba(151, 117, 250, 0.3));
+}
+
 .ct-color-panel .ct-preset-button {
   display: flex;
   align-items: center;

@@ -1,4 +1,9 @@
 import { MenuItem, type Menu } from "obsidian";
+import {
+  BACKGROUND_PRESETS,
+  backgroundPresetAction,
+  isCurrentBackgroundPreset,
+} from "../backgroundPalette";
 import type { InspectedColor, SelectionInspection } from "../engine/inspectSelection";
 import type { ColorAction, ColorTarget } from "../engine/types";
 import { PRESET_COLORS } from "../palette";
@@ -39,19 +44,30 @@ function addColorSubmenu(
     item.setTitle(title).setIcon(icon);
     const submenu = (item as SubmenuMenuItem).setSubmenu();
 
-    for (const preset of PRESET_COLORS) {
-      submenu.addItem((entry) =>
-        entry
-          .setTitle(preset.label)
-          .setChecked(isCurrentPreset(current, preset.name))
-          .onClick(() =>
-            handlers.apply({
-              kind: "set",
-              target,
-              color: preset.name,
-            }),
-          ),
-      );
+    if (target === "background") {
+      for (const preset of BACKGROUND_PRESETS) {
+        submenu.addItem((entry) =>
+          entry
+            .setTitle(preset.label)
+            .setChecked(isCurrentBackgroundPreset(current, preset.name))
+            .onClick(() => handlers.apply(backgroundPresetAction(preset.name))),
+        );
+      }
+    } else {
+      for (const preset of PRESET_COLORS) {
+        submenu.addItem((entry) =>
+          entry
+            .setTitle(preset.label)
+            .setChecked(isCurrentPreset(current, preset.name))
+            .onClick(() =>
+              handlers.apply({
+                kind: "set",
+                target,
+                color: preset.name,
+              }),
+            ),
+        );
+      }
     }
 
     submenu.addSeparator();

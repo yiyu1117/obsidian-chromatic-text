@@ -1,11 +1,15 @@
 import { normalizeHex } from "../hex";
+import type { NativeHighlightColor } from "../nativeHighlight";
 import type { PresetColor } from "../palette";
-import { scanColorSpans, type ManagedSpan, type StoredColor } from "./spanScanner";
+import { analyzeDocument, rangeOverlaps } from "./analysis";
+import type { NativeHighlight } from "./nativeScanner";
+import type { ManagedSpan, StoredColor } from "./spanScanner";
 import type { EditorSelection } from "./types";
 
 export type InspectedColor =
   | { kind: "preset"; name: PresetColor }
   | { kind: "custom"; hex: string }
+  | { kind: "native"; name: NativeHighlightColor }
   | { kind: "legacy"; raw: string }
   | { kind: "none" }
   | { kind: "unknown" };
@@ -20,6 +24,18 @@ type SpanColor = InspectedColor;
 interface Range {
   from: number;
   to: number;
+}
+
+type ColorPiece =
+  | { kind: "text" }
+  | { kind: "unknown" }
+  | { kind: "span"; span: ManagedSpan }
+  | { kind: "native"; native: NativeHighlight };
+
+interface Coverage {
+  from: number;
+  to: number;
+  piece: Exclude<ColorPiece, { kind: "text" } | { kind: "unknown" }>;
 }
 
 function toSpanColor(value: StoredColor): SpanColor {
@@ -66,13 +82,11 @@ function subtractRanges(start: number, end: number, removals: Range[]): Range[] 
   return segments;
 }
 
-function splitAtBoundaries(segment: Range, spans: ManagedSpan[]): Range[] {
+function splitAtBoundaries(segment: Range, boundaries: number[]): Range[] {
   const points = [segment.from, segment.to];
-  for (const span of spans) {
-    for (const point of [span.innerStart, span.innerEnd]) {
-      if (point > segment.from && point < segment.to) {
-        points.push(point);
-      }
+  for (const boundary of boundaries) {
+    if (boundary > segment.from && boundary < segment.to) {
+      points.push(boundary);
     }
   }
 
@@ -88,20 +102,17 @@ function splitAtBoundaries(segment: Range, spans: ManagedSpan[]): Range[] {
   return pieces;
 }
 
-function sameColor(left: SpanColor, right: SpanColor): boolean {
-  if (left.kind !== right.kind) {
-    return false;
+function semanticsOf(color: SpanColor): string {
+  if (color.kind === "preset" || color.kind === "native") {
+    return `name:${color.name}`;
   }
-  if (left.kind === "preset" && right.kind === "preset") {
-    return left.name === right.name;
+  if (color.kind === "custom") {
+    return `custom:${color.hex}`;
   }
-  if (left.kind === "custom" && right.kind === "custom") {
-    return left.hex === right.hex;
+  if (color.kind === "legacy") {
+    return `legacy:${color.raw}`;
   }
-  if (left.kind === "legacy" && right.kind === "legacy") {
-    return left.raw === right.raw;
-  }
-  return true;
+  return color.kind;
 }
 
 function summarize(pieces: SpanColor[]): InspectedColor {
@@ -112,8 +123,9 @@ function summarize(pieces: SpanColor[]): InspectedColor {
   if (pieces.some((piece) => piece.kind === "unknown")) {
     return { kind: "unknown" };
   }
-  // 混合状态对外统一视为未知，避免菜单把不一致的选区显示成某个颜色。
-  if (!pieces.every((piece) => sameColor(piece, first))) {
+  // 同一语义色（例如原生红与 span 红）视为同色；不同颜色混合返回未知。
+  const firstSemantics = semanticsOf(first);
+  if (!pieces.every((piece) => semanticsOf(piece) === firstSemantics)) {
     return { kind: "unknown" };
   }
   return first;
@@ -141,36 +153,66 @@ export function inspectSelection(
     return { text: { kind: "none" }, background: { kind: "none" } };
   }
 
-  const spans = scanColorSpans(doc).filter(
-    (span) => span.openStart < selection.to && span.closeEnd > selection.from,
+  const analysis = analyzeDocument(doc);
+  const spans = analysis.spans.filter((span) =>
+    rangeOverlaps(span, selection.from, selection.to),
   );
-  if (spans.some((span) => span.nested || span.inner.includes("<span"))) {
+  const natives = analysis.natives.filter((native) =>
+    rangeOverlaps(native, selection.from, selection.to),
+  );
+
+  if (
+    spans.some((span) => span.nested || span.inner.includes("<span")) ||
+    natives.some((native) => native.unmanageable)
+  ) {
     return unknown;
   }
 
   const markupRanges: Range[] = [];
+  const boundaries: number[] = [];
   for (const span of spans) {
     markupRanges.push(
       { from: span.openStart, to: span.innerStart },
       { from: span.innerEnd, to: span.closeEnd },
     );
+    boundaries.push(span.innerStart, span.innerEnd);
+  }
+  for (const native of natives) {
+    markupRanges.push(
+      { from: native.openStart, to: native.innerStart },
+      { from: native.innerEnd, to: native.closeEnd },
+    );
+    boundaries.push(native.innerStart, native.innerEnd);
+  }
+
+  const coverages: Coverage[] = [];
+  for (const span of spans) {
+    coverages.push({ from: span.innerStart, to: span.innerEnd, piece: { kind: "span", span } });
+  }
+  for (const native of natives) {
+    coverages.push({
+      from: native.innerStart,
+      to: native.innerEnd,
+      piece: { kind: "native", native },
+    });
   }
 
   const contentSegments = subtractRanges(selection.from, selection.to, markupRanges);
-  const pieces: Array<ManagedSpan | "text" | "unknown"> = [];
+  const pieces: ColorPiece[] = [];
   for (const segment of contentSegments) {
-    for (const piece of splitAtBoundaries(segment, spans)) {
-      const covering = spans.filter(
-        (span) => span.innerStart <= piece.from && span.innerEnd >= piece.to,
+    for (const pieceRange of splitAtBoundaries(segment, boundaries)) {
+      const covering = coverages.filter(
+        (coverage) =>
+          coverage.from <= pieceRange.from && coverage.to >= pieceRange.to,
       );
       if (covering.length === 0) {
-        pieces.push("text");
+        pieces.push({ kind: "text" });
       } else if (covering.length > 1) {
-        pieces.push("unknown");
+        pieces.push({ kind: "unknown" });
       } else {
-        const span = covering[0];
-        if (span !== undefined) {
-          pieces.push(span);
+        const coverage = covering[0];
+        if (coverage !== undefined) {
+          pieces.push(coverage.piece);
         }
       }
     }
@@ -178,13 +220,18 @@ export function inspectSelection(
 
   const collect = (target: "text" | "background"): SpanColor[] =>
     pieces.map((piece) => {
-      if (piece === "text") {
+      if (piece.kind === "text") {
         return { kind: "none" };
       }
-      if (piece === "unknown") {
+      if (piece.kind === "unknown") {
         return { kind: "unknown" };
       }
-      return readSpanColor(piece, target);
+      if (piece.kind === "native") {
+        return target === "background"
+          ? { kind: "native", name: piece.native.color }
+          : { kind: "none" };
+      }
+      return readSpanColor(piece.span, target);
     });
 
   return {

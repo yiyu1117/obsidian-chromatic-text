@@ -1,3 +1,4 @@
+import type { NativeHighlightColor } from "../nativeHighlight";
 import type { PresetColor } from "../palette";
 
 export type ColorTarget = "text" | "background";
@@ -6,11 +7,20 @@ export interface CustomColor {
   readonly hex: string;
 }
 
-export type ColorValue = PresetColor | CustomColor;
+export interface NativeColor {
+  readonly kind: "native";
+  readonly name: NativeHighlightColor;
+}
+
+export type ColorValue = PresetColor | CustomColor | NativeColor;
 
 export type ColorAction =
   | { kind: "set"; target: ColorTarget; color: ColorValue }
   | { kind: "clear"; target: ColorTarget };
+
+export interface ColorActionOptions {
+  nativeHighlights?: boolean;
+}
 
 export type NoticeKind = "math" | "wikilink" | "inline-code";
 

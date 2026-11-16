@@ -1,4 +1,12 @@
-import { Editor, Notice, Platform, Plugin, type Menu } from "obsidian";
+import {
+  Editor,
+  Notice,
+  Platform,
+  Plugin,
+  requireApiVersion,
+  type Menu,
+} from "obsidian";
+import { BACKGROUND_PRESETS, backgroundPresetAction } from "./backgroundPalette";
 import {
   applyColorAction,
   isSelectionColorable,
@@ -6,6 +14,7 @@ import {
 import { inspectSelection } from "./engine/inspectSelection";
 import type {
   ColorAction,
+  ColorActionOptions,
   ColorTarget,
   EditorSelection,
   NoticeKind,
@@ -26,12 +35,22 @@ const UNMAPPABLE_SELECTION_NOTICE = "无法识别所选范围，请先展开颜�
 // 移动端右键菜单以 sheet 形式收起，留出动画时间后再打开面板，避免面板被遮挡。
 const MOBILE_MENU_CLOSE_DELAY_MS = 250;
 
+function detectNativeHighlights(): boolean {
+  try {
+    return typeof requireApiVersion === "function" && requireApiVersion("1.14.0");
+  } catch {
+    return false;
+  }
+}
+
 export default class ChromaticTextPlugin extends Plugin {
   // 启动时特性检测的结果；保留为公开字段，便于手工验收时在控制台置为 false 模拟旧版 Obsidian。
   submenuSupported = false;
+  nativeHighlightsEnabled = false;
 
   onload(): void {
     this.submenuSupported = supportsSubmenu();
+    this.nativeHighlightsEnabled = detectNativeHighlights();
 
     this.registerEvent(
       this.app.workspace.on("editor-menu", (menu, editor) => {
@@ -77,24 +96,26 @@ export default class ChromaticTextPlugin extends Plugin {
   }
 
   private registerCommands(): void {
-    const presetTargets = [
-      { target: "text" as const, idPrefix: "set-text", label: "文字颜色" },
-      { target: "background" as const, idPrefix: "set-background", label: "背景颜色" },
-    ];
+    for (const preset of PRESET_COLORS) {
+      this.addCommand({
+        id: `set-text-${preset.name}`,
+        name: `文字颜色：${preset.label}`,
+        editorCheckCallback: (checking, editor) =>
+          this.commandCheck(checking, editor, {
+            kind: "set",
+            target: "text",
+            color: preset.name,
+          }),
+      });
+    }
 
-    for (const { target, idPrefix, label } of presetTargets) {
-      for (const preset of PRESET_COLORS) {
-        this.addCommand({
-          id: `${idPrefix}-${preset.name}`,
-          name: `${label}：${preset.label}`,
-          editorCheckCallback: (checking, editor) =>
-            this.commandCheck(checking, editor, {
-              kind: "set",
-              target,
-              color: preset.name,
-            }),
-        });
-      }
+    for (const preset of BACKGROUND_PRESETS) {
+      this.addCommand({
+        id: `set-background-${preset.name}`,
+        name: `背景颜色：${preset.label}`,
+        editorCheckCallback: (checking, editor) =>
+          this.commandCheck(checking, editor, backgroundPresetAction(preset.name)),
+      });
     }
 
     const clearCommands = [
@@ -155,7 +176,9 @@ export default class ChromaticTextPlugin extends Plugin {
     }
 
     const { selection } = resolved;
-    if (applyColorAction(editor.getValue(), selection, action) === null) {
+    if (
+      applyColorAction(editor.getValue(), selection, action, this.actionOptions()) === null
+    ) {
       return false;
     }
     if (!checking) {
@@ -164,12 +187,21 @@ export default class ChromaticTextPlugin extends Plugin {
     return true;
   }
 
+  private actionOptions(): ColorActionOptions {
+    return { nativeHighlights: this.nativeHighlightsEnabled };
+  }
+
   private applyAction(
     editor: Editor,
     action: ColorAction,
     selection: EditorSelection,
   ): boolean {
-    const result = applyColorAction(editor.getValue(), selection, action);
+    const result = applyColorAction(
+      editor.getValue(),
+      selection,
+      action,
+      this.actionOptions(),
+    );
     if (result === null) {
       return false;
     }
@@ -201,6 +233,7 @@ export default class ChromaticTextPlugin extends Plugin {
     new ColorPanelModal(this.app, {
       initialTarget: target,
       inspection,
+      nativeHighlights: this.nativeHighlightsEnabled,
       onApply: (action) => this.applyAction(editor, action, selection),
     }).open();
   }

@@ -1,4 +1,4 @@
-import { Editor, Notice, Plugin, type Menu } from "obsidian";
+import { Editor, Notice, Platform, Plugin, type Menu } from "obsidian";
 import {
   applyColorAction,
   isSelectionColorable,
@@ -13,12 +13,18 @@ import type {
 import { PRESET_COLORS } from "./palette";
 import { ColorPanelModal } from "./ui/ColorPanelModal";
 import { populateColorMenu, supportsSubmenu } from "./ui/editorMenu";
+import { resolveEditorSelection } from "./ui/selectionResolver";
 
 const NOTICE_MESSAGES: Record<NoticeKind, string> = {
   math: "所选范围内包含数学公式，公式在颜色区域内会失效。",
   wikilink: "所选范围内包含双链，双链在颜色区域内会失效。",
   "inline-code": "所选范围内包含行内代码，行内代码在颜色区域内会失效。",
 };
+
+const UNMAPPABLE_SELECTION_NOTICE = "无法识别所选范围，请先展开颜色标签后再试。";
+
+// 移动端右键菜单以 sheet 形式收起，留出动画时间后再打开面板，避免面板被遮挡。
+const MOBILE_MENU_CLOSE_DELAY_MS = 250;
 
 export default class ChromaticTextPlugin extends Plugin {
   // 启动时特性检测的结果；保留为公开字段，便于手工验收时在控制台置为 false 模拟旧版 Obsidian。
@@ -37,10 +43,16 @@ export default class ChromaticTextPlugin extends Plugin {
   }
 
   private addEditorMenuItems(menu: Menu, editor: Editor): void {
-    const selection = this.readSelection(editor);
-    if (selection === null) {
+    const resolved = resolveEditorSelection(editor);
+    if (resolved.kind === "unmappable") {
+      new Notice(UNMAPPABLE_SELECTION_NOTICE);
       return;
     }
+    if (resolved.kind !== "selection") {
+      return;
+    }
+
+    const { selection } = resolved;
     if (!isSelectionColorable(editor.getValue(), selection)) {
       return;
     }
@@ -54,7 +66,11 @@ export default class ChromaticTextPlugin extends Plugin {
           this.applyAction(editor, action, selection);
         },
         openPanel: (target) => {
-          this.openColorPanel(editor, target, selection);
+          menu.hide();
+          window.setTimeout(
+            () => this.openColorPanel(editor, target, selection),
+            Platform.isMobile ? MOBILE_MENU_CLOSE_DELAY_MS : 0,
+          );
         },
       },
     });
@@ -99,15 +115,21 @@ export default class ChromaticTextPlugin extends Plugin {
       id: "open-panel",
       name: "打开颜色面板",
       editorCheckCallback: (checking, editor) => {
-        const selection = this.readSelection(editor);
-        if (selection === null) {
+        const resolved = resolveEditorSelection(editor);
+        if (resolved.kind === "unmappable") {
+          if (!checking) {
+            new Notice(UNMAPPABLE_SELECTION_NOTICE);
+          }
           return false;
         }
-        if (!isSelectionColorable(editor.getValue(), selection)) {
+        if (resolved.kind !== "selection") {
+          return false;
+        }
+        if (!isSelectionColorable(editor.getValue(), resolved.selection)) {
           return false;
         }
         if (!checking) {
-          this.openColorPanel(editor, "text", selection);
+          this.openColorPanel(editor, "text", resolved.selection);
         }
         return true;
       },
@@ -121,10 +143,18 @@ export default class ChromaticTextPlugin extends Plugin {
     editor: Editor,
     action: ColorAction,
   ): boolean {
-    const selection = this.readSelection(editor);
-    if (selection === null) {
+    const resolved = resolveEditorSelection(editor);
+    if (resolved.kind === "unmappable") {
+      if (!checking) {
+        new Notice(UNMAPPABLE_SELECTION_NOTICE);
+      }
       return false;
     }
+    if (resolved.kind !== "selection") {
+      return false;
+    }
+
+    const { selection } = resolved;
     if (applyColorAction(editor.getValue(), selection, action) === null) {
       return false;
     }
@@ -134,21 +164,11 @@ export default class ChromaticTextPlugin extends Plugin {
     return true;
   }
 
-  private readSelection(editor: Editor): EditorSelection | null {
-    const from = editor.posToOffset(editor.getCursor("from"));
-    const to = editor.posToOffset(editor.getCursor("to"));
-    return from < to ? { from, to } : null;
-  }
-
   private applyAction(
     editor: Editor,
     action: ColorAction,
-    selection: EditorSelection | null = this.readSelection(editor),
+    selection: EditorSelection,
   ): boolean {
-    if (selection === null) {
-      return false;
-    }
-
     const result = applyColorAction(editor.getValue(), selection, action);
     if (result === null) {
       return false;

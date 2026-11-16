@@ -46,7 +46,7 @@ export class ColorPanelModal extends Modal {
   private target: ColorTarget;
   private draftHex: string;
 
-  private targetButtons!: Record<ColorTarget, HTMLButtonElement>;
+  private readonly targetButtons: Partial<Record<ColorTarget, HTMLButtonElement>> = {};
   private presetButtons: PresetButton[] = [];
   private colorInput!: HTMLInputElement;
   private hexInput!: HTMLInputElement;
@@ -224,11 +224,12 @@ export class ColorPanelModal extends Modal {
 
   private refreshTargetState(): void {
     for (const target of ["text", "background"] as const) {
-      this.targetButtons[target].classList.toggle("is-active", target === this.target);
-      this.targetButtons[target].setAttribute(
-        "aria-pressed",
-        target === this.target ? "true" : "false",
-      );
+      const button = this.targetButtons[target];
+      if (button === undefined) {
+        continue;
+      }
+      button.classList.toggle("is-active", target === this.target);
+      button.setAttribute("aria-pressed", target === this.target ? "true" : "false");
     }
 
     const current = inspectionForTarget(this.inspection, this.target);

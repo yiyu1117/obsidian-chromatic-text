@@ -58,8 +58,8 @@ function addColorSubmenu(
 
     submenu.addItem((entry) =>
       entry
-        .setTitle("+ 自定义…")
-        .setIcon("pipette")
+        .setTitle("更多…")
+        .setIcon("more-horizontal")
         .setChecked(current.kind === "custom")
         .onClick(() => handlers.openPanel(target)),
     );
